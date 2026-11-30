@@ -38,6 +38,7 @@ def _yolo():
             from ultralytics import YOLO
             _M["yolo"] = YOLO(p)
         else:
+            print(f"WARNING: {p} not found - using the slow OWL+SAM tyre finder (~30 s per car). Copy tyres.pt there.", flush=True)
             _M["yolo"] = None
     return _M["yolo"]
 
