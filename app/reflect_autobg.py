@@ -699,6 +699,7 @@ def to_cv(im, rgba=False):
 
 
 STATE = {}
+STU_TYRE_OVER = 1.0    # 11-30: student 3/4 tyre reflection shape shown through the AutoBG shadow (0 = off)
 STU_TYRE_SOFT = 0.06   # 11-30: blur of the student's 3/4 tyre reflections, x wheel height (0 = off)
 
 _T = [0.0]
@@ -1024,6 +1025,15 @@ def finish(opacity, length, fade, even, hidden, lift, shadow, origcar, straight,
             sg = max(4.0, 0.012 * W2)
             detail = up - cv2.GaussianBlur(up, (0, 0), sg)
             res = under + refl_front * detail * a_sh
+    if P.get("stu_soft") is not None and STATE["sh_use"] is not None and shadow and STU_TYRE_OVER > 0:
+        # 11-30 student 3/4: the AutoBG shadow (x1.25) sits on top of the reflection and hid the front tyre's
+        # reflection (the back tyre, with less shadow under it, showed fine). Under the main tyres only, the
+        # reflection's shape (its detail, not its overall darkness) is put back on top of the shadow.
+        a_sh = STATE["sh_use"][..., 3:4].astype(np.float32) / 255
+        sg = max(4.0, 0.012 * W2)
+        detail = up - cv2.GaussianBlur(up, (0, 0), sg)
+        tc_ = cv2.resize(P["stu_soft"][None, :].astype(np.float32), (W2, 1), interpolation=cv2.INTER_LINEAR)[0]
+        res = res + STU_TYRE_OVER * detail * a_sh * tc_[None, :, None]
     if use_t:
         # reflection ON TOP of the AutoBG shadow: under it, the shadow's thin edge right at the tyre showed
         # as a light line between tyre and reflection
