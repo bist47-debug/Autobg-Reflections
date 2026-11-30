@@ -944,8 +944,11 @@ def copy_tyre_reflection(delta, P):
     fx_ = np.clip(np.minimum(np.arange(nw_), nw_ - 1 - np.arange(nw_)) / max(1.0, 0.15 * nw_), 0, 1)
     fy_ = np.clip((nh_ - 1 - np.arange(nh_)) / max(1.0, 0.25 * nh_), 0, 1)
     f_ = (fy_[:, None] * fx_[None, :])[ys0_ - y0_:ys1_ - y0_, xs0_ - x0_:xs1_ - x0_] * fl_[ys0_:ys1_, xs0_:xs1_]
-    delta = delta.copy()
-    delta[ys0_:ys1_, xs0_:xs1_] += patch_[ys0_ - y0_:ys1_ - y0_, xs0_ - x0_:xs1_ - x0_] * f_[..., None]
+    # 11-30: the copy goes ON TOP of the AutoBG shadow (finish): under the front tyre the shadow is darkest and
+    # hid it when it was added to the reflection below the shadow
+    post_ = np.zeros_like(delta)
+    post_[ys0_:ys1_, xs0_:xs1_] = patch_[ys0_ - y0_:ys1_ - y0_, xs0_ - x0_:xs1_ - x0_] * f_[..., None]
+    P["tyre_post"] = post_
     print(msg_ + f" -> {'front' if wi_ == 0 else 'back'} tyre: copied from the other", flush=True)
     return delta
 
@@ -967,6 +970,7 @@ def finish(opacity, length, fade, even, hidden, lift, shadow, origcar, straight,
     low = C.clean(P, hidden, lift, False, opacity, length, fade, False, even, straight, paste_car=False, color=refl_col, fstart=fstart, tstyle=tstyle, tlen=tlen).astype(np.float32)
     # only the floor change (reflection) is taken from the model, scaled up to full resolution
     delta = low - P["bg"]
+    P["tyre_post"] = None
     if P.get("stu_main"):
         delta = copy_tyre_reflection(delta, P)
     # v2 also re-tones the whole floor (usually a bit lighter). With the fade starting at the car that
@@ -1140,6 +1144,12 @@ def finish(opacity, length, fade, even, hidden, lift, shadow, origcar, straight,
 
     # the cut-out's own crisp edge in ALL views: the tightened, softened edge let the floor show through at the
     # bottom of the tyres -> a light line between tyre and reflection
+    if P.get("tyre_post") is not None:
+        # copied tyre reflection, over the shadow (never lighter, never on the car - the car goes on top next)
+        pu_ = cv2.resize(P["tyre_post"], (W2, H2), interpolation=cv2.INTER_CUBIC)
+        if shift_px:
+            pu_ = cv2.warpAffine(pu_, np.float32([[1, 0, 0], [0, 1, -float(shift_px)]]), (W2, H2), borderMode=cv2.BORDER_CONSTANT)
+        res = res + np.minimum(pu_, 0)                  # (already at the reflection opacity)
     _tick("  finish: shadow + reflection + tyres (full size)")
     res = put_car(res, STATE["car_sharp"], P["v2"], edge_w)
     _tick("  finish: car on top")
