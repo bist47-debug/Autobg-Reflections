@@ -920,7 +920,8 @@ def copy_tyre_reflection(delta, P):
     gw_ = g1_ - g0_
     gp_ = int(0.15 * gw_) + 2
     a0_, a1_ = max(0, g0_ - gp_), min(Wm_, g1_ + gp_)
-    y0g_, y1g_ = max(0, gyb_ - 2), min(Hm_, gyb_ - 2 + int(1.3 * gth_))
+    ov_ = max(3, int(0.08 * gth_))                       # start INSIDE the tyre: the car goes on top and hides the
+    y0g_, y1g_ = max(0, gyb_ - ov_), min(Hm_, gyb_ - ov_ + int(1.3 * gth_))   # overlap - no light gap under the tyre
     if y1g_ - y0g_ < 4 or a1_ - a0_ < 4 or w1_ - w0_ < 4:
         return delta
     # the good tyre's reflection as it is (soft, faded), measured against the floor right beside it in each row:
@@ -937,17 +938,25 @@ def copy_tyre_reflection(delta, P):
     nb_ = max(1, int(0.3 * len(lev_)))
     lev0_ = float(np.median(lev_[-nb_:]))
     patch_ = np.minimum(delta[y0g_:y1g_, a0_:a1_] - lev0_, 0) * fl_[y0g_:y1g_, a0_:a1_, None]
+    # rows of the patch that were under the good tyre (no floor there): filled with the first floor row below,
+    # so the copy is solid right up to the weak tyre's bottom
+    rowok_ = fl_[y0g_:y1g_, a0_:a1_].mean(1) > 0.5
+    if rowok_.any():
+        f0_ = int(np.argmax(rowok_))
+        patch_[:f0_] = patch_[f0_]
     sc2_ = (w1_ - w0_) / max(1.0, gw_)
     nw_, nh_ = max(2, int(round(patch_.shape[1] * sc2_))), max(2, int(round(patch_.shape[0] * sc2_)))
     patch_ = cv2.resize(patch_, (nw_, nh_), interpolation=cv2.INTER_LINEAR)
-    x0_ = int(round(0.5 * (w0_ + w1_) - nw_ / 2)); y0_ = wyb_ - 4
+    x0_ = int(round(0.5 * (w0_ + w1_) - nw_ / 2)); y0_ = wyb_ - int(round(ov_ * sc2_)) - 2
     xs0_, xs1_ = max(0, x0_), min(Wm_, x0_ + nw_)
     ys0_, ys1_ = max(0, y0_), min(Hm_, y0_ + nh_)
     if xs1_ <= xs0_ or ys1_ <= ys0_:
         return delta
     fx_ = np.clip(np.minimum(np.arange(nw_), nw_ - 1 - np.arange(nw_)) / max(1.0, 0.3 * nw_), 0, 1) ** 1.5   # soft sides
     fy_ = np.clip((nh_ - 1 - np.arange(nh_)) / max(1.0, 0.25 * nh_), 0, 1)
-    f_ = (fy_[:, None] * fx_[None, :])[ys0_ - y0_:ys1_ - y0_, xs0_ - x0_:xs1_ - x0_] * fl_[ys0_:ys1_, xs0_:xs1_]
+    # (not cut at the car's outline: the car is pasted on top anyway, and cutting it left the floor showing light
+    #  through the cut-out's soft lower edge = a light gap under the tyre)
+    f_ = (fy_[:, None] * fx_[None, :])[ys0_ - y0_:ys1_ - y0_, xs0_ - x0_:xs1_ - x0_]
     # 11-30: the copy goes ON TOP of the AutoBG shadow (finish): under the front tyre the shadow is darkest and
     # hid it when it was added to the reflection below the shadow
     post_ = np.zeros_like(delta)
