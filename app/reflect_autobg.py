@@ -699,6 +699,7 @@ def to_cv(im, rgba=False):
 
 
 STATE = {}
+STU_TYRE_SOFT = 0.06   # 11-30: blur of the student's 3/4 tyre reflections, x wheel height (0 = off)
 
 _T = [0.0]
 def _tick(label):
@@ -812,17 +813,17 @@ def generate(car_f, sh_f, bg_f, bottom, width, height, steps, seed, fast, light_
                 hide_[max(0, c0_ - pad_):min(w, c1_ + pad_)] = 1.0
                 P["hide_k"] = max(P.get("hide_k", 0), 0.6 * (c1_ - c0_))
             vis_[c0_:c1_] = 1.0
+        STATE["stu_tyres"] = False                     # (11-30 mirrored-real-tyre test: rejected, kept off)
         if STU is not None and not side and not frontrear:
-            # 11-30 student, 3/4 views: the student draws the tyres' reflections wobbly -> ALL its tyre reflections
-            # go (plain floor tone); finish() mirrors the real tyres exactly under themselves instead
-            for wh_ in ws:
+            # 11-30 student, 3/4 views: keep the student's own tyre reflections but smooth their wobbly shape
+            # (misplaced tread / rim bits) under the two main tyres - see finish()
+            soft_ = np.zeros(w, np.float32)
+            for wh_ in main_:
                 x0_, _, x1_, _ = wh_["box"]
                 c0_, c1_ = max(0, int(x0_ * sc_)), min(w, int(np.ceil(x1_ * sc_)) + 1)
-                pad_ = int(0.25 * (c1_ - c0_)) + 2
-                hide_[max(0, c0_ - pad_):min(w, c1_ + pad_)] = 1.0
-            STATE["stu_tyres"] = True
-        else:
-            STATE["stu_tyres"] = False
+                pad_ = int(0.15 * (c1_ - c0_)) + 2
+                soft_[max(0, c0_ - pad_):min(w, c1_ + pad_)] = 1.0
+            P["stu_soft"] = cv2.GaussianBlur(soft_[None], (0, 0), max(2.0, 0.01 * w))[0]
         if hide_.any():
             P["hide_mode"] = "flip"
             P["hide"] = np.clip(cv2.GaussianBlur(hide_[None], (0, 0), max(2.0, 0.01 * w))[0] * 1.2, 0, 1)
@@ -922,6 +923,15 @@ def finish(opacity, length, fade, even, hidden, lift, shadow, origcar, straight,
     # reflection elsewhere is at the chosen opacity -> a dark outline hugging tyres and bumper
     low = C.clean(P, hidden, lift, False, opacity, length, fade, False, even, straight, paste_car=False, color=refl_col, fstart=fstart, tstyle=tstyle, tlen=tlen).astype(np.float32)
     # only the floor change (reflection) is taken from the model, scaled up to full resolution
+    if P.get("stu_soft") is not None:
+        # 11-30: student tyre reflections in 3/4 views: blur away the wobbly tread / rim detail (the dark tyre shape
+        # stays), more sideways than downwards so the reflection still runs straight down; only under the tyres
+        sg_ = STU_TYRE_SOFT * P.get("wheel_h", 0.1 * P["bw"])
+        fm_ = (P["car"][..., 3] < 10).astype(np.float32)          # floor only: the car's pixels must not smear in
+        sm_ = cv2.GaussianBlur(low * fm_[..., None], (0, 0), sigmaX=sg_, sigmaY=0.6 * sg_) / \
+              np.maximum(cv2.GaussianBlur(fm_, (0, 0), sigmaX=sg_, sigmaY=0.6 * sg_), 1e-3)[..., None]
+        wm_ = (P["stu_soft"][None, :] * P["zone"] * fm_)[..., None]
+        low = low * (1 - wm_) + sm_ * wm_
     delta = low - P["bg"]
     # v2 also re-tones the whole floor (usually a bit lighter). With the fade starting at the car that
     # shift is strongest right next to the car -> a light glow/halo around it. Remove v2's floor-tone
