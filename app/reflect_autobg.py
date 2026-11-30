@@ -699,6 +699,7 @@ def to_cv(im, rgba=False):
 
 
 STATE = {}
+STU_TYRE_MATCH = True  # 11-30: fainter main-tyre reflection brought up to the stronger one (student, 3/4)
 STU_TYRE_SOFT = 0.06   # 11-30: blur of the student's 3/4 tyre reflections, x wheel height (0 = off)
 
 _T = [0.0]
@@ -824,6 +825,9 @@ def generate(car_f, sh_f, bg_f, bottom, width, height, steps, seed, fast, light_
                 pad_ = int(0.15 * (c1_ - c0_)) + 2
                 soft_[max(0, c0_ - pad_):min(w, c1_ + pad_)] = 1.0
             P["stu_soft"] = cv2.GaussianBlur(soft_[None], (0, 0), max(2.0, 0.01 * w))[0]
+            # the two main tyres in model pixels (columns, contact row, height): their reflections are evened out
+            P["stu_main"] = [(max(0, int(q["box"][0] * sc_)), min(w, int(np.ceil(q["box"][2] * sc_)) + 1),
+                              int(q["yb"] * sc_), max(4, int((q["box"][3] - q["box"][1]) * sc_))) for q in main_]
         if hide_.any():
             P["hide_mode"] = "flip"
             P["hide"] = np.clip(cv2.GaussianBlur(hide_[None], (0, 0), max(2.0, 0.01 * w))[0] * 1.2, 0, 1)
@@ -933,6 +937,27 @@ def finish(opacity, length, fade, even, hidden, lift, shadow, origcar, straight,
         wm_ = (P["stu_soft"][None, :] * P["zone"] * fm_)[..., None]
         low = low * (1 - wm_) + sm_ * wm_
     delta = low - P["bg"]
+    if P.get("stu_main") and len(P["stu_main"]) == 2 and STU_TYRE_MATCH:
+        # 11-30: the student often draws one main tyre's reflection much fainter (the front one) -> scale the fainter
+        # one's darkening up to match the stronger (max x2.5), only in that tyre's columns, from its contact down
+        Hm_, Wm_ = delta.shape[:2]
+        fl_ = P["car"][..., 3] < 10
+        st_ = []
+        for c0_, c1_, yb_, th_ in P["stu_main"]:
+            r0_, r1_ = min(Hm_, yb_ + 1), min(Hm_, yb_ + 1 + max(3, int(0.5 * th_)))
+            d_ = np.minimum(delta[r0_:r1_, c0_:c1_].mean(-1), 0)[fl_[r0_:r1_, c0_:c1_]]
+            st_.append(float(-d_.mean()) if d_.size > 10 else 0.0)
+        tgt_ = max(st_)
+        for (c0_, c1_, yb_, th_), s_ in zip(P["stu_main"], st_):
+            if s_ <= 0.5 or s_ >= 0.95 * tgt_:
+                continue
+            g_ = min(2.5, tgt_ / s_)
+            cw_ = np.zeros(Wm_, np.float32); cw_[c0_:c1_] = 1.0
+            cw_ = cv2.GaussianBlur(cw_[None], (0, 0), max(2.0, 0.08 * (c1_ - c0_)))[0]
+            rw_ = np.clip((np.arange(Hm_, dtype=np.float32) - (yb_ - 2)) / 3.0, 0, 1)
+            k_ = (1 + (g_ - 1) * cw_[None, :] * rw_[:, None] * fl_)[..., None]
+            delta = np.where(delta < 0, delta * k_, delta)
+            print(f"[info] fainter tyre reflection x{g_:.2f}", flush=True)
     # v2 also re-tones the whole floor (usually a bit lighter). With the fade starting at the car that
     # shift is strongest right next to the car -> a light glow/halo around it. Remove v2's floor-tone
     # change (measured on floor away from the car) so only the car's own reflection is kept.
