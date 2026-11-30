@@ -83,7 +83,7 @@ def detect(car, thr=0.08, max_side=1024, raw=False):
         for sz_ in (1024, 1280):
             if sz_ == 1280 and len(polys) >= 2:
                 break
-            r = yp.predict(bgr, imgsz=sz_, conf=0.35, retina_masks=True, verbose=False, half=torch.cuda.is_available())[0]   # 11-30: fp16
+            r = yp.predict(bgr, imgsz=sz_, conf=0.35, retina_masks=True, verbose=False)[0]
             if r.masks is None:
                 continue
             for poly, s_, bb in zip(r.masks.xy, r.boxes.conf.cpu().numpy(), r.boxes.xyxy.cpu().numpy()):
