@@ -812,10 +812,6 @@ def generate(car_f, sh_f, bg_f, bottom, width, height, steps, seed, fast, light_
                 hide_[max(0, c0_ - pad_):min(w, c1_ + pad_)] = 1.0
                 P["hide_k"] = max(P.get("hide_k", 0), 0.6 * (c1_ - c0_))
             vis_[c0_:c1_] = 1.0
-        if STU is not None and not side and not frontrear and len(main_) == 2:
-            # 11-30: the two main tyres in model pixels - finish() copies the good tyre's reflection to the other
-            P["stu_main"] = [(max(0, int(q["box"][0] * sc_)), min(w, int(np.ceil(q["box"][2] * sc_)) + 1),
-                              int(q["yb"] * sc_), max(4, int((q["box"][3] - q["box"][1]) * sc_))) for q in main_]
         if hide_.any():
             P["hide_mode"] = "flip"
             P["hide"] = np.clip(cv2.GaussianBlur(hide_[None], (0, 0), max(2.0, 0.01 * w))[0] * 1.2, 0, 1)
@@ -899,75 +895,6 @@ def warmup():
         print(f"warm-up skipped ({e!r}) - the first car will be slower", flush=True)
 
 
-def copy_tyre_reflection(delta, P):
-    """11-30 student, 3/4 views: the student often leaves one main tyre (usually the front) without a reflection
-    while the other is right. The good tyre's reflection - only its tyre-shaped part (the broad floor darkening
-    around it is taken out) - is scaled to the weak tyre's width and added under it: same angle and look."""
-    Hm_, Wm_ = delta.shape[:2]
-    fl_ = P["car"][..., 3] < 10
-    st_ = []
-    for c0_, c1_, yb_, th_ in P["stu_main"]:
-        r0_, r1_ = min(Hm_, yb_ + 1), min(Hm_, yb_ + 1 + max(3, int(0.5 * th_)))
-        d_ = np.minimum(delta[r0_:r1_, c0_:c1_].mean(-1), 0)[fl_[r0_:r1_, c0_:c1_]]
-        st_.append(float(-d_.mean()) if d_.size > 10 else 0.0)
-    wi_ = int(np.argmin(st_)); gi_ = 1 - wi_
-    msg_ = f"[info] student tyre reflections {st_[0]:.1f} / {st_[1]:.1f}"
-    if st_[wi_] >= 0.6 * st_[gi_]:
-        print(msg_ + " -> both fine", flush=True)
-        return delta
-    g0_, g1_, gyb_, gth_ = P["stu_main"][gi_]
-    w0_, w1_, wyb_, wth_ = P["stu_main"][wi_]
-    gw_ = g1_ - g0_
-    gp_ = int(0.15 * gw_) + 2
-    a0_, a1_ = max(0, g0_ - gp_), min(Wm_, g1_ + gp_)
-    ov_ = max(3, int(0.08 * gth_))                       # start INSIDE the tyre: the car goes on top and hides the
-    y0g_, y1g_ = max(0, gyb_ - ov_), min(Hm_, gyb_ - ov_ + int(1.3 * gth_))   # overlap - no light gap under the tyre
-    if y1g_ - y0g_ < 4 or a1_ - a0_ < 4 or w1_ - w0_ < 4:
-        return delta
-    # the good tyre's reflection as it is (soft, faded), measured against the floor right beside it in each row:
-    # only what the tyre adds is copied, not the general darkening of the floor there
-    sw_ = max(3, int(0.3 * gw_))
-    lev_ = np.zeros(y1g_ - y0g_, np.float32)
-    dm_ = delta.mean(-1)
-    for k_, r_ in enumerate(range(y0g_, y1g_)):
-        side_ = np.concatenate([dm_[r_, max(0, a0_ - sw_):a0_][fl_[r_, max(0, a0_ - sw_):a0_]],
-                                dm_[r_, a1_:min(Wm_, a1_ + sw_)][fl_[r_, a1_:min(Wm_, a1_ + sw_)]]])
-        lev_[k_] = float(np.median(side_)) if side_.size else 0.0
-    # one floor level (where the reflection has faded out, bottom 30 %): a per-row level near the tyre counted the
-    # dark contact beside it as "floor" and left a light gap between the tyre and the copy
-    nb_ = max(1, int(0.3 * len(lev_)))
-    lev0_ = float(np.median(lev_[-nb_:]))
-    patch_ = np.minimum(delta[y0g_:y1g_, a0_:a1_] - lev0_, 0) * fl_[y0g_:y1g_, a0_:a1_, None]
-    if P.get("vis_sh") is not None:
-        patch_ = patch_ * P["vis_sh"][y0g_:y1g_, a0_:a1_, None]       # as much as shows through the shadow there
-    # rows of the patch that were under the good tyre (no floor there): filled with the first floor row below,
-    # so the copy is solid right up to the weak tyre's bottom
-    rowok_ = fl_[y0g_:y1g_, a0_:a1_].mean(1) > 0.5
-    if rowok_.any():
-        f0_ = int(np.argmax(rowok_))
-        patch_[:f0_] = patch_[f0_]
-    sc2_ = (w1_ - w0_) / max(1.0, gw_)
-    nw_, nh_ = max(2, int(round(patch_.shape[1] * sc2_))), max(2, int(round(patch_.shape[0] * sc2_)))
-    patch_ = cv2.resize(patch_, (nw_, nh_), interpolation=cv2.INTER_LINEAR)
-    x0_ = int(round(0.5 * (w0_ + w1_) - nw_ / 2)); y0_ = wyb_ - int(round(ov_ * sc2_)) - 2
-    xs0_, xs1_ = max(0, x0_), min(Wm_, x0_ + nw_)
-    ys0_, ys1_ = max(0, y0_), min(Hm_, y0_ + nh_)
-    if xs1_ <= xs0_ or ys1_ <= ys0_:
-        return delta
-    fx_ = np.clip(np.minimum(np.arange(nw_), nw_ - 1 - np.arange(nw_)) / max(1.0, 0.3 * nw_), 0, 1) ** 1.5   # soft sides
-    fy_ = np.clip((nh_ - 1 - np.arange(nh_)) / max(1.0, 0.25 * nh_), 0, 1)
-    # (not cut at the car's outline: the car is pasted on top anyway, and cutting it left the floor showing light
-    #  through the cut-out's soft lower edge = a light gap under the tyre)
-    f_ = (fy_[:, None] * fx_[None, :])[ys0_ - y0_:ys1_ - y0_, xs0_ - x0_:xs1_ - x0_]
-    # 11-30: the copy goes ON TOP of the AutoBG shadow (finish): under the front tyre the shadow is darkest and
-    # hid it when it was added to the reflection below the shadow
-    post_ = np.zeros_like(delta)
-    post_[ys0_:ys1_, xs0_:xs1_] = patch_[ys0_ - y0_:ys1_ - y0_, xs0_ - x0_:xs1_ - x0_] * f_[..., None]
-    P["tyre_post"] = post_
-    print(msg_ + f" -> {'front' if wi_ == 0 else 'back'} tyre: copied from the other", flush=True)
-    return delta
-
-
 def finish(opacity, length, fade, even, hidden, lift, shadow, origcar, straight, detrend=1.0, edge_w=1.0, tone=0.0, shift_px=0, refl_front=0.0, gen_sh=False, sh_dark=0.55, sh_soft=1.0, sh_contact=0.8, mode="Auto", t_str=0.6, t_len=0.55, t_det=0.1, t_shift=0.0, t_con=0.4, t_gloss=0.5, t_gblur=0.0, refl_col=1.5, fstart=0.0, tstyle=True, tlen=0.6):
     if "P" not in STATE:
         return None
@@ -985,16 +912,6 @@ def finish(opacity, length, fade, even, hidden, lift, shadow, origcar, straight,
     low = C.clean(P, hidden, lift, False, opacity, length, fade, False, even, straight, paste_car=False, color=refl_col, fstart=fstart, tstyle=tstyle, tlen=tlen).astype(np.float32)
     # only the floor change (reflection) is taken from the model, scaled up to full resolution
     delta = low - P["bg"]
-    P["tyre_post"] = None
-    if P.get("stu_main"):
-        # what is VISIBLE of the good tyre's reflection: the AutoBG shadow (x1.25) is drawn over it, so only
-        # (1 - shadow alpha) of it shows. The copy goes over the shadow -> it takes exactly that visible part.
-        vis_ = None
-        if STATE.get("sh_hi") is not None:
-            ash_ = np.clip(STATE["sh_hi"][..., 3].astype(np.float32) / 255 * float(globals().get("SH_DARK", 1.25)), 0, 1)
-            vis_ = 1 - cv2.resize(ash_, (delta.shape[1], delta.shape[0]), interpolation=cv2.INTER_AREA)
-        P["vis_sh"] = vis_
-        delta = copy_tyre_reflection(delta, P)
     # v2 also re-tones the whole floor (usually a bit lighter). With the fade starting at the car that
     # shift is strongest right next to the car -> a light glow/halo around it. Remove v2's floor-tone
     # change (measured on floor away from the car) so only the car's own reflection is kept.
@@ -1166,12 +1083,6 @@ def finish(opacity, length, fade, even, hidden, lift, shadow, origcar, straight,
 
     # the cut-out's own crisp edge in ALL views: the tightened, softened edge let the floor show through at the
     # bottom of the tyres -> a light line between tyre and reflection
-    if P.get("tyre_post") is not None:
-        # copied tyre reflection, over the shadow (never lighter, never on the car - the car goes on top next)
-        pu_ = cv2.resize(P["tyre_post"], (W2, H2), interpolation=cv2.INTER_CUBIC)
-        if shift_px:
-            pu_ = cv2.warpAffine(pu_, np.float32([[1, 0, 0], [0, 1, -float(shift_px)]]), (W2, H2), borderMode=cv2.BORDER_CONSTANT)
-        res = res + np.minimum(pu_, 0)                  # (already at the reflection opacity)
     _tick("  finish: shadow + reflection + tyres (full size)")
     res = put_car(res, STATE["car_sharp"], P["v2"], edge_w)
     _tick("  finish: car on top")
