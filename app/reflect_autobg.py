@@ -826,6 +826,8 @@ def generate(car_f, sh_f, bg_f, bottom, width, height, steps, seed, fast, light_
                 pad_ = int(0.15 * (c1_ - c0_)) + 2
                 soft_[max(0, c0_ - pad_):min(w, c1_ + pad_)] = 1.0
             P["stu_soft"] = cv2.GaussianBlur(soft_[None], (0, 0), max(2.0, 0.01 * w))[0]
+            P["stu_main"] = [(ws.index(q), max(0, int(q["box"][0] * sc_)), min(w, int(np.ceil(q["box"][2] * sc_)) + 1),
+                              int(q["yb"] * sc_), max(4, int((q["box"][3] - q["box"][1]) * sc_))) for q in main_]
         if hide_.any():
             P["hide_mode"] = "flip"
             P["hide"] = np.clip(cv2.GaussianBlur(hide_[None], (0, 0), max(2.0, 0.01 * w))[0] * 1.2, 0, 1)
@@ -937,6 +939,22 @@ def finish(opacity, length, fade, even, hidden, lift, shadow, origcar, straight,
         wm_ = (P["stu_soft"][None, :] * P["zone"] * fm_)[..., None]
         low = low * (1 - wm_) + sm_ * wm_
     delta = low - P["bg"]
+    STATE["stu_weak"] = []
+    if P.get("stu_main") and len(P["stu_main"]) == 2:
+        # 11-30: the student often draws NO reflection under one main tyre (usually the front one). Measure how much
+        # it darkened the floor right under each; a tyre at under 60 % of the other gets the approved front/back
+        # column reflection in finish (the good one is left as the student drew it)
+        Hm_ = delta.shape[0]
+        fl_ = P["car"][..., 3] < 10
+        st_ = []
+        for i_, c0_, c1_, yb_, th_ in P["stu_main"]:
+            r0_, r1_ = min(Hm_, yb_ + 1), min(Hm_, yb_ + 1 + max(3, int(0.5 * th_)))
+            d_ = np.minimum(delta[r0_:r1_, c0_:c1_].mean(-1), 0)[fl_[r0_:r1_, c0_:c1_]]
+            st_.append(float(-d_.mean()) if d_.size > 10 else 0.0)
+        for (i_, *_), s_ in zip(P["stu_main"], st_):
+            if s_ < 0.6 * max(st_):
+                STATE["stu_weak"].append(i_)
+        print(f"[info] student tyre reflections {', '.join(f'{v:.1f}' for v in st_)} -> drawn: {len(STATE['stu_weak'])}", flush=True)
     # v2 also re-tones the whole floor (usually a bit lighter). With the fade starting at the car that
     # shift is strongest right next to the car -> a light glow/halo around it. Remove v2's floor-tone
     # change (measured on floor away from the car) so only the car's own reflection is kept.
@@ -1088,6 +1106,10 @@ def finish(opacity, length, fade, even, hidden, lift, shadow, origcar, straight,
     else:
         sl_ = STATE.get("slivers") or []
         full_ = [w_ for w_ in STATE.get("wheels", []) if not any(w_ is x_ for x_ in sl_)]
+        if STATE.get("stu_weak"):
+            # student left a main tyre without reflection: the approved front/back column under it
+            wk_ = [STATE["wheels"][i_] for i_ in STATE["stu_weak"]]
+            res = WH.tyre_column(res, STATE["car_sharp"], wk_, strength=0.236, mirror=False, length=0.7125)
         if full_ and STATE.get("stu_tyres"):
             # 11-30 student: the real tyres (tread + rim) mirrored exactly under themselves, at the 3/4 reflection
             # strength (opacity) and fade length (tlen x wheel height); the student only draws the body
