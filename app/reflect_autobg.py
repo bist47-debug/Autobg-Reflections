@@ -699,6 +699,7 @@ def to_cv(im, rgba=False):
 
 
 STATE = {}
+STU_OPACITY_X = 1.25   # 11-30: student 3/4 reflection opacity x1.25 (0.42 -> 0.525)
 STU_TYRE_OVER = 1.0    # 11-30: student 3/4 tyre reflection shape shown through the AutoBG shadow (0 = off)
 STU_TYRE_SOFT = 0.06   # 11-30: blur of the student's 3/4 tyre reflections, x wheel height (0 = off)
 
@@ -922,6 +923,8 @@ def finish(opacity, length, fade, even, hidden, lift, shadow, origcar, straight,
         shift_px = shift_px + 4
     # no v2-car paste: it put v2's pixels at FULL strength in a margin around the car, while the
     # reflection elsewhere is at the chosen opacity -> a dark outline hugging tyres and bumper
+    if P.get("stu_soft") is not None:
+        opacity = STU_OPACITY_X * opacity          # 11-30: student 3/4 views - reflection a bit stronger (front tyres)
     low = C.clean(P, hidden, lift, False, opacity, length, fade, False, even, straight, paste_car=False, color=refl_col, fstart=fstart, tstyle=tstyle, tlen=tlen).astype(np.float32)
     # only the floor change (reflection) is taken from the model, scaled up to full resolution
     if P.get("stu_soft") is not None:
