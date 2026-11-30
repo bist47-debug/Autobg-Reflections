@@ -812,6 +812,17 @@ def generate(car_f, sh_f, bg_f, bottom, width, height, steps, seed, fast, light_
                 hide_[max(0, c0_ - pad_):min(w, c1_ + pad_)] = 1.0
                 P["hide_k"] = max(P.get("hide_k", 0), 0.6 * (c1_ - c0_))
             vis_[c0_:c1_] = 1.0
+        if STU is not None and not side and not frontrear:
+            # 11-30 student, 3/4 views: the student draws the tyres' reflections wobbly -> ALL its tyre reflections
+            # go (plain floor tone); finish() mirrors the real tyres exactly under themselves instead
+            for wh_ in ws:
+                x0_, _, x1_, _ = wh_["box"]
+                c0_, c1_ = max(0, int(x0_ * sc_)), min(w, int(np.ceil(x1_ * sc_)) + 1)
+                pad_ = int(0.25 * (c1_ - c0_)) + 2
+                hide_[max(0, c0_ - pad_):min(w, c1_ + pad_)] = 1.0
+            STATE["stu_tyres"] = True
+        else:
+            STATE["stu_tyres"] = False
         if hide_.any():
             P["hide_mode"] = "flip"
             P["hide"] = np.clip(cv2.GaussianBlur(hide_[None], (0, 0), max(2.0, 0.01 * w))[0] * 1.2, 0, 1)
@@ -1054,7 +1065,11 @@ def finish(opacity, length, fade, even, hidden, lift, shadow, origcar, straight,
     else:
         sl_ = STATE.get("slivers") or []
         full_ = [w_ for w_ in STATE.get("wheels", []) if not any(w_ is x_ for x_ in sl_)]
-        if full_:
+        if full_ and STATE.get("stu_tyres"):
+            # 11-30 student: the real tyres (tread + rim) mirrored exactly under themselves, at the 3/4 reflection
+            # strength (opacity) and fade length (tlen x wheel height); the student only draws the body
+            res = WH.flip(res, STATE["car_sharp"], full_, opacity, tlen, fade, 0.0, 1.0, 1.0, t_det, t_shift, t_con, t_gloss)
+        elif full_:
             # 3-4 views, visible tyres: v2 draws the reflection; add only the thin dark contact line where the
             # tyre meets the floor, so tyre and v2's reflection join without a light seam
             res = WH.flip(res, STATE["car_sharp"], full_, 0.001, t_len, fade, 0.0, 1.0, 1.0, 0.0, t_shift, t_con, 0.0)
