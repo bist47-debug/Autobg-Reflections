@@ -311,7 +311,8 @@ if A.student:
     from pix2pix_turbo import Pix2Pix_Turbo
     import hint as HINT
     STU = Pix2Pix_Turbo(pretrained_path=A.student); STU.set_eval(); STU.half()
-    torch.backends.cudnn.benchmark = True                 # 11-30: fastest conv kernels for the fixed 1024x384 strip
+    # 11-30: cudnn.benchmark is switched on ONLY around the student (fixed 1024x384 strip). Left on globally it
+    # re-tuned the tyre model for every new car size -> tyre detection took ~30 s per car.
     STU_PROMPT = "realistic floor reflection of the car on a glossy grey showroom floor"
     print("student ready", flush=True)
 if not A.student:
@@ -749,7 +750,9 @@ def generate(car_f, sh_f, bg_f, bottom, width, height, steps, seed, fast, light_
         in_rgb = np.asarray(cond); bg_rgb = np.asarray(bg.convert("RGB"))
         s_in, y0_ = HINT.make_input(in_rgb, bg_rgb)
         with torch.no_grad():
+            torch.backends.cudnn.benchmark = True
             y_ = STU(TF.to_tensor(s_in).unsqueeze(0).cuda().half(), STU_PROMPT)
+            torch.backends.cudnn.benchmark = False
         s_out = ((y_[0].float().clamp(-1, 1) * 0.5 + 0.5).permute(1, 2, 0).cpu().numpy() * 255).astype(np.uint8)
         out = Image.fromarray(HINT.unstrip(in_rgb, s_out, y0_))
     elif not (skip_side and side and not globals().get("SIDE_AI")):
@@ -822,8 +825,10 @@ def preload():
         if STU is not None:                                            # student
             import torchvision.transforms.functional as TF
             with torch.no_grad():
+                torch.backends.cudnn.benchmark = True
                 for _ in range(2):
                     STU(TF.to_tensor(np.zeros((HINT.SH, HINT.SW, 3), np.uint8)).unsqueeze(0).cuda().half(), STU_PROMPT)
+            torch.backends.cudnn.benchmark = False
             print(f"  student ready ({time.time() - t0:.0f} s)", flush=True)
         g = torch.zeros(1, 1, 1700, 2600, device="cuda")                 # GPU blur kernels
         cv2.GaussianBlur(np.zeros((1700, 2600), np.float32), (0, 0), 5)
