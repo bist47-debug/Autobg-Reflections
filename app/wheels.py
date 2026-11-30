@@ -393,24 +393,6 @@ def flip(base, car, wheels, strength=0.6, length=0.55, fade=1.0, blur=0.0, far=1
         depm = yy - ym[None, :]
         sy = (ym[None, :] - np.maximum(depm, 0.5) / float(w.get("vstretch", 1.0))).astype(np.float32)   # vstretch: stretched vertically only   # mirrored source row
         sx = np.broadcast_to(xs[None, :], sy.shape).astype(np.float32)
-        if w.get("upright"):
-            # 11-30: 3/4 views - the tyre leans (its top sits to one side of its bottom); a plain mirror leans the
-            # other way and the reflection runs OUTWARDS. Each mirrored row is shifted so its centre sits right
-            # under the tyre's bottom centre -> the reflection goes straight down.
-            mm_ = w["m"].astype(bool)
-            rws_ = np.where(mm_.any(1))[0]
-            if len(rws_) >= 3:
-                cxr_ = np.full(mm_.shape[0], np.nan, np.float32)
-                for r_ in rws_:
-                    c_ = np.where(mm_[r_])[0]
-                    cxr_[r_] = 0.5 * (c_.min() + c_.max())
-                idx_ = np.arange(mm_.shape[0])
-                cxr_ = np.interp(idx_, rws_, cxr_[rws_]).astype(np.float32)
-                cxr_ = cv2.GaussianBlur(cxr_[None], (0, 0), max(1.0, 0.05 * len(rws_)))[0]
-                nb_ = max(2, int(0.1 * len(rws_)))
-                cb_ = float(cxr_[rws_[-nb_:]].mean())               # bottom centre
-                rr_ = np.clip(sy - Y0 - moff, 0, mm_.shape[0] - 1)
-                sx = (sx + (np.interp(rr_.ravel(), idx_, cxr_).reshape(sy.shape) - cb_)).astype(np.float32)
         my = (sy - Y0 - moff).astype(np.float32)             # shape sampled with the mask moved onto it
         msrc = w["ma"].astype(np.float32) if "ma" in w else w["m"].astype(np.float32)
         vis = cv2.remap(msrc, (sx - MX0).astype(np.float32), my, cv2.INTER_LINEAR, borderValue=0)
