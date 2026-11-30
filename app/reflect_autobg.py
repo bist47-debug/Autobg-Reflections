@@ -699,7 +699,8 @@ def to_cv(im, rgba=False):
 
 
 STATE = {}
-SIDE_COLUMNS = True    # 11-30 test: side shots get the front/back column too (False = 11-17 oval + 5.9 % real tyre)
+FB_BAND = 0.45         # 11-30: front/back - consistent dark band under the car (strength; 0 = off)
+SIDE_COLUMNS = False   # 11-30 test: side shots get the front/back column too (False = 11-17 oval + 5.9 % real tyre)
 STU_COLUMNS = True     # 11-30 test: student 3/4 views get the front/back tyre column (False = locked look)
 
 _T = [0.0]
@@ -907,6 +908,49 @@ def warmup():
         print(f"warm-up skipped ({e!r}) - the first car will be slower", flush=True)
 
 
+def under_band(res, car, wheels, floor, strength=0.45, length=0.6):
+    """11-30 front / back: a CONSISTENT soft dark band under the car from the outer edge of one tyre to the other
+    (reference: 3341NKF front), starting at the car's own bottom edge in each column and fading down over
+    `length` x tyre height, curve (1-t)^1.5. Darken-only TO a target: res = min(res, floor x (1 - strength x fade)),
+    so a car that already has that much (shadow / reflection) is not made darker - every car ends up alike."""
+    H_, W_ = res.shape[:2]
+    a = car[..., 3] > 128
+    cols = np.where(a.any(0))[0]
+    if len(cols) < 10:
+        return res
+    if wheels:
+        x0 = max(0, int(min(w["box"][0] for w in wheels))); x1 = min(W_, int(max(w["box"][2] for w in wheels)))
+        th = float(max(w["box"][3] - w["box"][1] for w in wheels))
+    else:
+        x0, x1 = int(cols.min()), int(cols.max()) + 1
+        th = 0.12 * (x1 - x0)
+    if x1 - x0 < 10:
+        return res
+    bot = np.full(W_, -1, np.int32)
+    has = a.any(0)
+    bot[has] = H_ - 1 - np.argmax(a[::-1, has], axis=0)
+    xs = np.arange(x0, x1)
+    b_ = bot[x0:x1].astype(np.float32)
+    ok = b_ >= 0
+    if ok.sum() < 5:
+        return res
+    b_ = np.interp(np.arange(len(xs)), np.where(ok)[0], b_[ok])
+    b_ = cv2.GaussianBlur(b_[None].astype(np.float32), (0, 0), max(2.0, 0.01 * (x1 - x0)))[0]
+    L = max(4.0, length * th)
+    r0, r1 = int(b_.min()) - 2, min(H_, int(b_.max() + L) + 2)
+    yy = np.arange(r0, r1, dtype=np.float32)[:, None]
+    t = (yy - b_[None, :]) / L
+    prof = np.where(t < 0, 1.0, np.clip(1 - t, 0, 1) ** 1.5).astype(np.float32)
+    # soft sides (over 6 % of the width), so the band has no straight vertical ends
+    sw = max(3.0, 0.06 * (x1 - x0))
+    side = np.clip(np.minimum(xs - x0, x1 - 1 - xs) / sw, 0, 1).astype(np.float32)
+    k = (strength * prof * side[None, :])[..., None]
+    tgt = floor[r0:r1, x0:x1] * (1 - k)
+    res = res.copy()
+    res[r0:r1, x0:x1] = np.minimum(res[r0:r1, x0:x1], tgt)
+    return res
+
+
 def finish(opacity, length, fade, even, hidden, lift, shadow, origcar, straight, detrend=1.0, edge_w=1.0, tone=0.0, shift_px=0, refl_front=0.0, gen_sh=False, sh_dark=0.55, sh_soft=1.0, sh_contact=0.8, mode="Auto", t_str=0.6, t_len=0.55, t_det=0.1, t_shift=0.0, t_con=0.4, t_gloss=0.5, t_gblur=0.0, refl_col=1.5, fstart=0.0, tstyle=True, tlen=0.6):
     if "P" not in STATE:
         return None
@@ -1067,6 +1111,9 @@ def finish(opacity, length, fade, even, hidden, lift, shadow, origcar, straight,
             wl_.append(w_)
         # 11-16: replaced by the reference look - plain matte column exactly the tyre's width, round top corners,
         # soft sides, long linear fade (the mirrored-tyre version above is no longer drawn)
+        if FB_BAND > 0:
+            # 11-30: same dark band under every front / back shot (the reference 3341NKF look), before the columns
+            res = under_band(res, STATE["car_sharp"], STATE["wheels"], bg_hi, FB_BAND)
         res = WH.tyre_column(res, STATE["car_sharp"], STATE["wheels"], strength=0.236, mirror=False, length=0.7125)   # column: exactly each tyre's width at the floor   # 11-16: opacity +5 % (0.25 -> 0.2625)
     else:
         sl_ = STATE.get("slivers") or []
