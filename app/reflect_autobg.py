@@ -699,6 +699,7 @@ def to_cv(im, rgba=False):
 
 
 STATE = {}
+SIDE_COLUMNS = True    # 11-30 test: side shots get the front/back column too (False = 11-17 oval + 5.9 % real tyre)
 STU_COLUMNS = True     # 11-30 test: student 3/4 views get the front/back tyre column (False = locked look)
 
 _T = [0.0]
@@ -1021,9 +1022,14 @@ def finish(opacity, length, fade, even, hidden, lift, shadow, origcar, straight,
         # bottom mirrored at the top, soft sides, long linear fade; at the side-shot strength (t_str)
         # (before: the real tyre + rim mirrored at 40 %, short fade:
         #  WH.flip(res, car_sharp, wheels, t_str, t_len, fade, t_gblur, 1, 1, 0.4 * t_det, t_shift, t_con, 0.4 * t_gloss, edge=0.012))
-        res = WH.tyre_column(res, STATE["car_sharp"], STATE["wheels"], strength=1.075 * t_str, ellipse=True, length=0.421, up=8, stretch=0.5, rmin=0.3)   # 11-16: fade 10 % shorter (1.1 -> 0.99)   # smooth stretched oval, no square shoulders
+        if SIDE_COLUMNS:
+            # 11-30 (test): side shots get the same column as front/back and 3/4 (plain, tyre width, 0.236, long fade)
+            res = WH.tyre_column(res, STATE["car_sharp"], STATE["wheels"], strength=0.236, mirror=False, length=0.7125)
+        else:
+          res = WH.tyre_column(res, STATE["car_sharp"], STATE["wheels"], strength=1.075 * t_str, ellipse=True, length=0.421, up=8, stretch=0.5, rmin=0.3)   # 11-16: fade 10 % shorter (1.1 -> 0.99)   # smooth stretched oval, no square shoulders
         # 11-17: the REAL tyre + rim mirrored inside it at only 5 % (plus the contact shadow under each tyre)
-        res = WH.flip(res, STATE["car_sharp"], STATE["wheels"], 0.0592, 0.21, fade, t_gblur, 1.0, 1.0, t_det, t_shift, 0.0, t_gloss)   # 11-17: no flat contact band (it stuck out sideways under the round tyre)
+        if not SIDE_COLUMNS:
+          res = WH.flip(res, STATE["car_sharp"], STATE["wheels"], 0.0592, 0.21, fade, t_gblur, 1.0, 1.0, t_det, t_shift, 0.0, t_gloss)   # 11-17: no flat contact band (it stuck out sideways under the round tyre)
     elif STATE.get("frontrear"):
         # front / rear view: v2 put its tyre reflections beside the tyres -> those are removed (above) and the
         # real tyres are mirrored exactly under themselves, same look as the side views
