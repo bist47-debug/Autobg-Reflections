@@ -1069,12 +1069,19 @@ def finish(opacity, length, fade, even, hidden, lift, shadow, origcar, straight,
             # 11-30 student: the real tyres (tread + rim) mirrored exactly under themselves, at the 3/4 reflection
             # strength (opacity) and fade length (tlen x wheel height); the student only draws the body
             # level mirror line (slope 0): a slanted one sheared the reflection outwards; a floor mirrors straight down
-            lv_ = [dict(w_, line=(0.0, (w_["box"][0] + w_["box"][2]) / 2.0, float(w_["yb"]))) for w_ in full_]
+            # 11-30: upright (no outward lean), fainter (opacity x0.7), shorter fade (0.35 x wheel height) and never
+            # longer than 85 % of the tyre's visible height, so it fades out before the mirrored tyre is cut off
+            lv_ = []
+            for w_ in full_:
+                hv_ = float(w_["m"].shape[0])
+                th_ = float(w_["yb"] - w_["top"] + 1)
+                lv_.append(dict(w_, line=(0.0, (w_["box"][0] + w_["box"][2]) / 2.0, float(w_["yb"])), upright=True,
+                                flen=max(4.0, min(0.35 * th_, 0.85 * hv_))))
             # same settings as the big model's 3/4 reflection (clean()): strength = opacity (0.42), linear fade over
             # tlen (0.45) x wheel height, moved up shift_px (2 px), full mirror of tyre + rim like v2 drew it, and
             # the 'even' rule: brightening (rim) compressed the same way (D / (1 + D/30)), mixed in at even (0.6)
             r0_ = res
-            r1_ = WH.flip(res, STATE["car_sharp"], lv_, opacity, tlen, fade, 0.0, 1.0, 1.0, 0.0, shift_px, t_con, 1.0)
+            r1_ = WH.flip(res, STATE["car_sharp"], lv_, 0.7 * opacity, tlen, fade, 0.0, 1.0, 1.0, 0.0, shift_px, t_con, 1.0)
             D_ = r1_ - r0_
             Dp_ = np.maximum(D_, 0)
             Dc_ = np.minimum(D_, 0) + Dp_ / (1 + Dp_ / 30.0)
