@@ -923,12 +923,16 @@ def copy_tyre_reflection(delta, P):
     y0g_, y1g_ = max(0, gyb_ - 2), min(Hm_, gyb_ - 2 + int(1.3 * gth_))
     if y1g_ - y0g_ < 4 or a1_ - a0_ < 4 or w1_ - w0_ < 4:
         return delta
-    # tyre-shaped part only: the good tyre's reflection minus the broad darkening around it (floor pixels only)
-    fm_ = fl_.astype(np.float32)
-    sgb_ = max(3.0, 0.6 * gw_)
-    broad_ = cv2.GaussianBlur(delta * fm_[..., None], (0, 0), sgb_) / np.maximum(cv2.GaussianBlur(fm_, (0, 0), sgb_), 1e-3)[..., None]
-    hp_ = np.minimum(delta - broad_, 0) * fm_[..., None]
-    patch_ = hp_[y0g_:y1g_, a0_:a1_]
+    # the good tyre's reflection as it is (soft, faded), measured against the floor right beside it in each row:
+    # only what the tyre adds is copied, not the general darkening of the floor there
+    sw_ = max(3, int(0.3 * gw_))
+    lev_ = np.zeros(y1g_ - y0g_, np.float32)
+    dm_ = delta.mean(-1)
+    for k_, r_ in enumerate(range(y0g_, y1g_)):
+        side_ = np.concatenate([dm_[r_, max(0, a0_ - sw_):a0_][fl_[r_, max(0, a0_ - sw_):a0_]],
+                                dm_[r_, a1_:min(Wm_, a1_ + sw_)][fl_[r_, a1_:min(Wm_, a1_ + sw_)]]])
+        lev_[k_] = float(np.median(side_)) if side_.size else 0.0
+    patch_ = np.minimum(delta[y0g_:y1g_, a0_:a1_] - lev_[:, None, None], 0) * fl_[y0g_:y1g_, a0_:a1_, None]
     sc2_ = (w1_ - w0_) / max(1.0, gw_)
     nw_, nh_ = max(2, int(round(patch_.shape[1] * sc2_))), max(2, int(round(patch_.shape[0] * sc2_)))
     patch_ = cv2.resize(patch_, (nw_, nh_), interpolation=cv2.INTER_LINEAR)
