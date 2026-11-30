@@ -699,9 +699,6 @@ def to_cv(im, rgba=False):
 
 
 STATE = {}
-STU_OPACITY_X = 1.25   # 11-30: student 3/4 reflection opacity x1.25 (0.42 -> 0.525)
-STU_TYRE_OVER = 1.0    # 11-30: student 3/4 tyre reflection shape shown through the AutoBG shadow (0 = off)
-STU_TYRE_SOFT = 0.06   # 11-30: blur of the student's 3/4 tyre reflections, x wheel height (0 = off)
 
 _T = [0.0]
 def _tick(label):
@@ -815,19 +812,6 @@ def generate(car_f, sh_f, bg_f, bottom, width, height, steps, seed, fast, light_
                 hide_[max(0, c0_ - pad_):min(w, c1_ + pad_)] = 1.0
                 P["hide_k"] = max(P.get("hide_k", 0), 0.6 * (c1_ - c0_))
             vis_[c0_:c1_] = 1.0
-        STATE["stu_tyres"] = False                     # (11-30 mirrored-real-tyre test: rejected, kept off)
-        if STU is not None and not side and not frontrear:
-            # 11-30 student, 3/4 views: keep the student's own tyre reflections but smooth their wobbly shape
-            # (misplaced tread / rim bits) under the two main tyres - see finish()
-            soft_ = np.zeros(w, np.float32)
-            for wh_ in main_:
-                x0_, _, x1_, _ = wh_["box"]
-                c0_, c1_ = max(0, int(x0_ * sc_)), min(w, int(np.ceil(x1_ * sc_)) + 1)
-                pad_ = int(0.15 * (c1_ - c0_)) + 2
-                soft_[max(0, c0_ - pad_):min(w, c1_ + pad_)] = 1.0
-            P["stu_soft"] = cv2.GaussianBlur(soft_[None], (0, 0), max(2.0, 0.01 * w))[0]
-            P["stu_main"] = [(ws.index(q), max(0, int(q["box"][0] * sc_)), min(w, int(np.ceil(q["box"][2] * sc_)) + 1),
-                              int(q["yb"] * sc_), max(4, int((q["box"][3] - q["box"][1]) * sc_))) for q in main_]
         if hide_.any():
             P["hide_mode"] = "flip"
             P["hide"] = np.clip(cv2.GaussianBlur(hide_[None], (0, 0), max(2.0, 0.01 * w))[0] * 1.2, 0, 1)
@@ -925,64 +909,9 @@ def finish(opacity, length, fade, even, hidden, lift, shadow, origcar, straight,
         shift_px = shift_px + 4
     # no v2-car paste: it put v2's pixels at FULL strength in a margin around the car, while the
     # reflection elsewhere is at the chosen opacity -> a dark outline hugging tyres and bumper
-    if P.get("stu_soft") is not None:
-        opacity = STU_OPACITY_X * opacity          # 11-30: student 3/4 views - reflection a bit stronger (front tyres)
     low = C.clean(P, hidden, lift, False, opacity, length, fade, False, even, straight, paste_car=False, color=refl_col, fstart=fstart, tstyle=tstyle, tlen=tlen).astype(np.float32)
     # only the floor change (reflection) is taken from the model, scaled up to full resolution
-    if P.get("stu_soft") is not None:
-        # 11-30: student tyre reflections in 3/4 views: blur away the wobbly tread / rim detail (the dark tyre shape
-        # stays), more sideways than downwards so the reflection still runs straight down; only under the tyres
-        sg_ = STU_TYRE_SOFT * P.get("wheel_h", 0.1 * P["bw"])
-        fm_ = (P["car"][..., 3] < 10).astype(np.float32)          # floor only: the car's pixels must not smear in
-        sm_ = cv2.GaussianBlur(low * fm_[..., None], (0, 0), sigmaX=sg_, sigmaY=0.6 * sg_) / \
-              np.maximum(cv2.GaussianBlur(fm_, (0, 0), sigmaX=sg_, sigmaY=0.6 * sg_), 1e-3)[..., None]
-        wm_ = (P["stu_soft"][None, :] * P["zone"] * fm_)[..., None]
-        low = low * (1 - wm_) + sm_ * wm_
     delta = low - P["bg"]
-    STATE["stu_weak"] = []
-    if P.get("stu_main") and len(P["stu_main"]) == 2:
-        # 11-30: the student often draws NO reflection under one main tyre (usually the front one). Measure how much
-        # it darkened the floor right under each; a tyre at under 60 % of the other gets the approved front/back
-        # column reflection in finish (the good one is left as the student drew it)
-        Hm_ = delta.shape[0]
-        fl_ = P["car"][..., 3] < 10
-        st_ = []
-        for i_, c0_, c1_, yb_, th_ in P["stu_main"]:
-            r0_, r1_ = min(Hm_, yb_ + 1), min(Hm_, yb_ + 1 + max(3, int(0.5 * th_)))
-            d_ = np.minimum(delta[r0_:r1_, c0_:c1_].mean(-1), 0)[fl_[r0_:r1_, c0_:c1_]]
-            st_.append(float(-d_.mean()) if d_.size > 10 else 0.0)
-        wi_ = int(np.argmin(st_)); gi_ = 1 - wi_
-        if st_[wi_] < 0.6 * st_[gi_]:
-            # 11-30: copy the GOOD tyre's reflection (as the student drew it: same orientation and look), scaled to
-            # the weak tyre's width, under the weak tyre - darken-only, floor only, soft edges
-            _, g0_, g1_, gyb_, gth_ = P["stu_main"][gi_]
-            _, w0_, w1_, wyb_, wth_ = P["stu_main"][wi_]
-            Wm_ = delta.shape[1]
-            gp_ = int(0.1 * (g1_ - g0_)) + 2
-            a0_, a1_ = max(0, g0_ - gp_), min(Wm_, g1_ + gp_)
-            Lg_ = int(1.3 * gth_)
-            patch_ = delta[min(Hm_ - 1, gyb_ - 2):min(Hm_, gyb_ - 2 + Lg_), a0_:a1_]
-            pm_ = fl_[min(Hm_ - 1, gyb_ - 2):min(Hm_, gyb_ - 2 + Lg_), a0_:a1_].astype(np.float32)
-            if patch_.size and (w1_ - w0_) > 3:
-                sc2_ = (w1_ - w0_) / max(1.0, g1_ - g0_)
-                nw_, nh_ = max(2, int(round(patch_.shape[1] * sc2_))), max(2, int(round(patch_.shape[0] * sc2_)))
-                patch_ = cv2.resize(patch_, (nw_, nh_), interpolation=cv2.INTER_LINEAR)
-                pm_ = cv2.resize(pm_, (nw_, nh_), interpolation=cv2.INTER_LINEAR)
-                patch_ = np.minimum(patch_, 0) * pm_[..., None]          # darkening only
-                cx_ = 0.5 * (w0_ + w1_)
-                x0_ = int(round(cx_ - nw_ / 2)); y0_ = wyb_ - 2
-                xs0_, xs1_ = max(0, x0_), min(Wm_, x0_ + nw_)
-                ys0_, ys1_ = max(0, y0_), min(Hm_, y0_ + nh_)
-                if xs1_ > xs0_ and ys1_ > ys0_:
-                    pp_ = patch_[ys0_ - y0_:ys1_ - y0_, xs0_ - x0_:xs1_ - x0_]
-                    fx_ = np.clip(np.minimum(np.arange(nw_), nw_ - 1 - np.arange(nw_)) / max(1.0, 0.12 * nw_), 0, 1)
-                    fy_ = np.clip((nh_ - 1 - np.arange(nh_)) / max(1.0, 0.25 * nh_), 0, 1)
-                    f_ = (fy_[:, None] * fx_[None, :])[ys0_ - y0_:ys1_ - y0_, xs0_ - x0_:xs1_ - x0_]
-                    f_ = (f_ * fl_[ys0_:ys1_, xs0_:xs1_])[..., None]
-                    reg_ = delta[ys0_:ys1_, xs0_:xs1_]
-                    delta[ys0_:ys1_, xs0_:xs1_] = reg_ * (1 - f_) + np.minimum(reg_, pp_) * f_
-                    STATE["stu_weak"].append(P["stu_main"][wi_][0])
-        print(f"[info] student tyre reflections {', '.join(f'{v:.1f}' for v in st_)} -> copied: {len(STATE['stu_weak'])}", flush=True)
     # v2 also re-tones the whole floor (usually a bit lighter). With the fade starting at the car that
     # shift is strongest right next to the car -> a light glow/halo around it. Remove v2's floor-tone
     # change (measured on floor away from the car) so only the car's own reflection is kept.
@@ -1074,15 +1003,6 @@ def finish(opacity, length, fade, even, hidden, lift, shadow, origcar, straight,
             sg = max(4.0, 0.012 * W2)
             detail = up - cv2.GaussianBlur(up, (0, 0), sg)
             res = under + refl_front * detail * a_sh
-    if P.get("stu_soft") is not None and STATE["sh_use"] is not None and shadow and STU_TYRE_OVER > 0:
-        # 11-30 student 3/4: the AutoBG shadow (x1.25) sits on top of the reflection and hid the front tyre's
-        # reflection (the back tyre, with less shadow under it, showed fine). Under the main tyres only, the
-        # reflection's shape (its detail, not its overall darkness) is put back on top of the shadow.
-        a_sh = STATE["sh_use"][..., 3:4].astype(np.float32) / 255
-        sg = max(4.0, 0.012 * W2)
-        detail = up - cv2.GaussianBlur(up, (0, 0), sg)
-        tc_ = cv2.resize(P["stu_soft"][None, :].astype(np.float32), (W2, 1), interpolation=cv2.INTER_LINEAR)[0]
-        res = res + STU_TYRE_OVER * detail * a_sh * tc_[None, :, None]
     if use_t:
         # reflection ON TOP of the AutoBG shadow: under it, the shadow's thin edge right at the tyre showed
         # as a light line between tyre and reflection
@@ -1134,21 +1054,7 @@ def finish(opacity, length, fade, even, hidden, lift, shadow, origcar, straight,
     else:
         sl_ = STATE.get("slivers") or []
         full_ = [w_ for w_ in STATE.get("wheels", []) if not any(w_ is x_ for x_ in sl_)]
-        if full_ and STATE.get("stu_tyres"):
-            # 11-30 student: the real tyres (tread + rim) mirrored exactly under themselves, at the 3/4 reflection
-            # strength (opacity) and fade length (tlen x wheel height); the student only draws the body
-            # level mirror line (slope 0): a slanted one sheared the reflection outwards; a floor mirrors straight down
-            lv_ = [dict(w_, line=(0.0, (w_["box"][0] + w_["box"][2]) / 2.0, float(w_["yb"]))) for w_ in full_]
-            # same settings as the big model's 3/4 reflection (clean()): strength = opacity (0.42), linear fade over
-            # tlen (0.45) x wheel height, moved up shift_px (2 px), full mirror of tyre + rim like v2 drew it, and
-            # the 'even' rule: brightening (rim) compressed the same way (D / (1 + D/30)), mixed in at even (0.6)
-            r0_ = res
-            r1_ = WH.flip(res, STATE["car_sharp"], lv_, opacity, tlen, fade, 0.0, 1.0, 1.0, 0.0, shift_px, t_con, 1.0)
-            D_ = r1_ - r0_
-            Dp_ = np.maximum(D_, 0)
-            Dc_ = np.minimum(D_, 0) + Dp_ / (1 + Dp_ / 30.0)
-            res = r0_ + D_ * (1 - even) + Dc_ * even
-        elif full_:
+        if full_:
             # 3-4 views, visible tyres: v2 draws the reflection; add only the thin dark contact line where the
             # tyre meets the floor, so tyre and v2's reflection join without a light seam
             res = WH.flip(res, STATE["car_sharp"], full_, 0.001, t_len, fade, 0.0, 1.0, 1.0, 0.0, t_shift, t_con, 0.0)
