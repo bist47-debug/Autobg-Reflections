@@ -92,14 +92,16 @@ def detect(car, thr=0.08, max_side=1024, raw=False):
                     continue                                 # same tyre as one already found
                 polys.append((poly, s_, bb))
         if polys:
+            Hc, Wc = bgr.shape[:2]                          # 11-30: work inside the car crop, not the whole canvas
+            ac = a[oy:oy + Hc, ox:ox + Wc].astype(np.float32) / 255
             for poly, s_, _ in polys:
                 # smooth outline: the model's polygon drawn anti-aliased at full resolution (the pixel mask is
                 # blocky), times the cut-out's own anti-aliased alpha
                 if len(poly) < 3:
                     continue
-                cv_ = np.zeros((H_, W_), np.uint8)
-                cv2.fillPoly(cv_, [np.round((poly + [ox, oy]) * 16).astype(np.int32)], 255, lineType=cv2.LINE_AA, shift=4)
-                ma = (cv_.astype(np.float32) / 255) * (a.astype(np.float32) / 255)
+                cv_ = np.zeros((Hc, Wc), np.uint8)
+                cv2.fillPoly(cv_, [np.round(poly * 16).astype(np.int32)], 255, lineType=cv2.LINE_AA, shift=4)
+                ma = (cv_.astype(np.float32) / 255) * ac
                 mk = ma > 0.5
                 if mk.sum() < 30:
                     continue
@@ -108,7 +110,9 @@ def detect(car, thr=0.08, max_side=1024, raw=False):
                 ma = ma * cv2.dilate(mk.astype(np.uint8), np.ones((3, 3), np.uint8))
                 rr, cc = np.where(mk.any(1))[0], np.where(mk.any(0))[0]
                 X0, Y0, X1, Y1 = cc.min(), rr.min(), cc.max() + 1, rr.max() + 1
-                out.append(dict(box=(X0, Y0, X1, Y1), m=mk[Y0:Y1, X0:X1], ma=ma[Y0:Y1, X0:X1], obox=np.array([X0, Y0, X1, Y1], float),
+                mk_, ma_ = mk[Y0:Y1, X0:X1], ma[Y0:Y1, X0:X1]
+                X0, Y0, X1, Y1 = X0 + ox, Y0 + oy, X1 + ox, Y1 + oy
+                out.append(dict(box=(X0, Y0, X1, Y1), m=mk_, ma=ma_, obox=np.array([X0, Y0, X1, Y1], float),
                                 top=Y0, yb=Y1 - 1, score=float(s_)))
         if out:
             # drop flat strips under the bumper (tow eye, diffuser, sensor): a real far tyre is never much wider

@@ -422,6 +422,13 @@ def defringe(c, choke=True):
     # original (light) ground under the tyres and along the bumper, which shows as a light rim
     if not choke:                                      # side views: keep the cut-out's own crisp edge
         return c
+    return choke_edge(c)
+
+
+def choke_edge(c):
+    """defringe's edge tightening on its own (11-30: so the re-coloured car is made once, not twice)"""
+    c = c.copy()
+    a = c[..., 3].astype(np.float32)
     k = max(2, int(0.0012 * max(c.shape[:2])))
     core = cv2.erode((a > 128).astype(np.uint8), np.ones((2 * k + 1, 2 * k + 1), np.uint8))
     core = cv2.GaussianBlur(core.astype(np.float32), (0, 0), k / 2) * 255
@@ -717,6 +724,22 @@ def generate(car_f, sh_f, bg_f, bottom, width, height, steps, seed, fast, light_
     carL, shL = car_hi.resize((w, h), Image.LANCZOS), sh_hi.resize((w, h), Image.LANCZOS)
     cond = Image.alpha_composite(bg, carL).convert("RGB")
     car_raw = to_cv(car_hi, True)
+    # 11-30: the full-resolution layers don't depend on the AI -> make them on the CPU while the GPU finds the
+    # tyres and runs the AI (same results, ~0.6 s hidden)
+    import threading
+    LY = {}
+    def _layers():
+        try:
+            LY["sharp"] = defringe(car_raw, False)
+            LY["car_c"] = choke_edge(LY["sharp"])
+            LY["sh_c"] = shadow_only(to_cv(sh_hi, True), car_raw) if sh is not None else None
+            kf = (_BGC.get("k"), bg_hi.size)
+            if _BGC.get("fk") != kf:
+                _BGC.update(fk=kf, f=to_cv(bg_hi.convert("RGB")).astype(np.float32))
+            LY["bg_f"] = _BGC["f"]
+        except Exception as e:
+            LY["err"] = e
+    th_ = threading.Thread(target=_layers, daemon=True); th_.start()
     ws = WH.detect(car_raw)
     _tick("tyre detection")
     side = is_side(ws, car_raw)
@@ -762,7 +785,10 @@ def generate(car_f, sh_f, bg_f, bottom, width, height, steps, seed, fast, light_
     print(f"[time] AI model: {secs:.1f} s ({int(steps)} steps, {'fast' if fast else 'full'})", flush=True)
     v2 = to_cv(out.resize((w, h), Image.LANCZOS)).astype(np.float32)
     _tick("AI")
-    v2, shift = align_v2(v2, to_cv(cond).astype(np.float32), np.asarray(carL)[..., 3])
+    if STU is not None:
+        shift = "0 px (student keeps the car in place)"
+    else:
+        v2, shift = align_v2(v2, to_cv(cond).astype(np.float32), np.asarray(carL)[..., 3])
     _tick("align AI output")
     STATE["v2a"] = v2                                   # aligned teacher output (distillation target)
     P = G.prepare(to_cv(bg.convert("RGB")).astype(np.float32), to_cv(carL, True), to_cv(shL, True), v2)
@@ -795,13 +821,15 @@ def generate(car_f, sh_f, bg_f, bottom, width, height, steps, seed, fast, light_
             P["force_hidden"] = 0.0                    # v2's tyres are misplaced there: remove them completely
     # full-resolution layers for the final image
     _tick("prepare")
-    car_c = defringe(car_raw)
-    sh_c = shadow_only(to_cv(sh_hi, True), car_raw) if sh is not None else None
+    th_.join()
+    if "err" in LY:
+        raise LY["err"]
+    car_c, sh_c = LY["car_c"], LY["sh_c"]
     hm_ = max([wh_["box"][3] - wh_["box"][1] for wh_ in ws], default=0)
     main2_ = sorted(ws, key=lambda q: -(q["box"][3] - q["box"][1]))[:2]
     slivers = [wh_ for wh_ in ws if not any(wh_ is q for q in main2_)]
     _tick("layers (defringe, shadow)")
-    STATE.update(slivers=slivers, frontrear=frontrear, car_sharp=defringe(car_raw, False), wheels=ws, side=side, P=P, wh=(w, h), bg_hi=to_cv(bg_hi.convert("RGB")).astype(np.float32), car_hi=car_c, sh_hi=sh_c,
+    STATE.update(slivers=slivers, frontrear=frontrear, car_sharp=LY["sharp"], wheels=ws, side=side, P=P, wh=(w, h), bg_hi=LY["bg_f"].copy(), car_hi=car_c, sh_hi=sh_c,
                  name=os.path.splitext(os.path.basename(car_f))[0].replace(" ", "_"), v2=out, cond=cond)
     return cond, out, f"view: {'SIDE -> tyre reflections' if side else ('FRONT/REAR -> v2 reflection + exact tyre reflections' if frontrear else '3-4 -> v2 reflection')} ({len(ws)} tyres); model: {secs:.1f} s ({int(steps)} steps, {'fast' if fast else 'full'}), output {bg_hi.size[0]}x{bg_hi.size[1]}, v2 car re-aligned by {shift}; {cut_info}"
 
