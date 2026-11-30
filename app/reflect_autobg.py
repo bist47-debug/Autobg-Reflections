@@ -788,10 +788,7 @@ def generate(car_f, sh_f, bg_f, bottom, width, height, steps, seed, fast, light_
     print(f"[time] AI model: {secs:.1f} s ({int(steps)} steps, {'fast' if fast else 'full'})", flush=True)
     v2 = to_cv(out.resize((w, h), Image.LANCZOS)).astype(np.float32)
     _tick("AI")
-    if STU is not None:
-        shift = "0 px (student keeps the car in place)"
-    else:
-        v2, shift = align_v2(v2, to_cv(cond).astype(np.float32), np.asarray(carL)[..., 3])
+    v2, shift = align_v2(v2, to_cv(cond).astype(np.float32), np.asarray(carL)[..., 3])   # also for the student (skipping it shifted the 3/4 tyre reflections)
     _tick("align AI output")
     STATE["v2a"] = v2                                   # aligned teacher output (distillation target)
     P = G.prepare(to_cv(bg.convert("RGB")).astype(np.float32), to_cv(carL, True), to_cv(shL, True), v2)
