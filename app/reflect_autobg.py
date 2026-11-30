@@ -278,6 +278,7 @@ ap.add_argument("--no_preload", action="store_true", help="don't load the models
 ap.add_argument("--warmup", action="store_true", help="run a made-up car at start-up so the first real car is not slow (off by default)")
 ap.add_argument("--profile", action="store_true", help="(no longer used - the [time] lines show every step)")
 ap.add_argument("--cpu_blur", action="store_true", help="keep all blurs on the CPU (default: big blurs run on the GPU)")
+ap.add_argument("--trt", action="store_true", help="tyre model as a TensorRT engine (built once into models/tyres.engine; needs pip install tensorrt)")
 ap.add_argument("--student", default=None, help="distilled one-step student checkpoint (model_XXXX.pkl, plan B) instead of Qwen + v2: ~0.3 s, fits a 16 GB GPU")
 ap.add_argument("--i2i", default="/workspace/img2img-turbo/src", help="--student: img2img-turbo source folder")
 ap.add_argument("--pairs", default=None, help="distillation: folder of car cut-outs (+ _shadow.png) -> teacher input/target pairs, then exit")
@@ -289,6 +290,8 @@ ap.add_argument("--steps", type=int, default=None, help="AI steps (default 20; w
 ap.add_argument("--light_w", type=float, default=None, help="--fast: Lightning strength (default 1.15)")
 ap.add_argument("--shadow_dark", type=float, default=1.25, help="AutoBG shadow strength x this (1 = original)")
 A = ap.parse_args()
+if A.trt:
+    os.environ["AUTOBG_TRT"] = "1"
 SH_DARK = A.shadow_dark
 SIDE_AI = A.side_ai                                # 11-17: v2 on side shots tried, back to the tyre reflection
 BRIGHT_KEEP = A.bright
@@ -1223,7 +1226,8 @@ def run_cars(files, bg_file=None, progress=gr.Progress()):
             _tick("finish (full resolution)")
             op = os.path.join(out_dir, f"{stem}_reflection.jpg")
             Image.fromarray(img).save(op, quality=95)
-            raw_v2.save(os.path.join(out_dir, f"{stem}_v2raw.jpg"), quality=90)     # for checking what v2 drew
+            if STU is None:
+                raw_v2.save(os.path.join(out_dir, f"{stem}_v2raw.jpg"), quality=90)     # for checking what v2 drew
             _tick("save")
             print(f"[time] {stem}: {time.time() - t_car:.1f} s total", flush=True)
             done.append(op); gallery.append((op, stem))

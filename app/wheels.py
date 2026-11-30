@@ -37,6 +37,16 @@ def _yolo():
         if os.path.exists(p):
             from ultralytics import YOLO
             _M["yolo"] = YOLO(p)
+            if os.environ.get("AUTOBG_TRT") == "1":           # 11-30: TensorRT engine of the same model (~2-3x faster)
+                e = p[:-3] + ".engine"
+                try:
+                    if not os.path.exists(e):
+                        print("building the TensorRT tyre engine once (a few minutes)...", flush=True)
+                        e = _M["yolo"].export(format="engine", half=True, dynamic=True, imgsz=1280, batch=1, verbose=False)
+                    _M["yolo"] = YOLO(e, task="segment")
+                    print("tyre model: TensorRT", flush=True)
+                except Exception as ex:
+                    print(f"TensorRT tyre engine not used ({ex!r}) - staying on PyTorch", flush=True)
         else:
             print(f"WARNING: {p} not found - using the slow OWL+SAM tyre finder (~30 s per car). Copy tyres.pt there.", flush=True)
             _M["yolo"] = None
