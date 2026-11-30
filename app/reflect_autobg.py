@@ -274,6 +274,7 @@ ap.add_argument("--team", action="store_true", help="simple page for the team: u
 ap.add_argument("--password", default=None, help="--team: protect the page, login user 'autobg' + this password")
 ap.add_argument("--bright", type=float, default=25.0, help="light cars: how much lighter than the floor their reflection may be (0 = old hard cap)")
 ap.add_argument("--side_ai", action="store_true", help="side shots: v2 AI reflection (like 3/4) instead of the tyre reflection (tried 11-17, not used)")
+ap.add_argument("--no_preload", action="store_true", help="don't load the models when the server starts (then the first car loads them)")
 ap.add_argument("--warmup", action="store_true", help="run a made-up car at start-up so the first real car is not slow (off by default)")
 ap.add_argument("--profile", action="store_true", help="(no longer used - the [time] lines show every step)")
 ap.add_argument("--cpu_blur", action="store_true", help="keep all blurs on the CPU (default: big blurs run on the GPU)")
@@ -804,6 +805,34 @@ def generate(car_f, sh_f, bg_f, bottom, width, height, steps, seed, fast, light_
 
 
 
+def preload():
+    """11-30: load every model ONCE when the server starts (before the link appears) and run one tiny
+    pass through each so CUDA is initialised - every car after that, including the first, runs at full speed."""
+    t0 = time.time()
+    try:
+        from PIL import Image as _I
+        birefnet_alpha(_I.new("RGB", (64, 64)))                       # BiRefNet
+        print(f"  BiRefNet loaded ({time.time() - t0:.0f} s)", flush=True)
+        yp = WH._yolo()                                                # tyre model
+        if yp is not None:
+            yp.predict(np.zeros((640, 640, 3), np.uint8), verbose=False)
+        else:
+            WH._models()
+        print(f"  tyre model loaded ({time.time() - t0:.0f} s)", flush=True)
+        if STU is not None:                                            # student
+            import torchvision.transforms.functional as TF
+            with torch.no_grad():
+                for _ in range(2):
+                    STU(TF.to_tensor(np.zeros((HINT.SH, HINT.SW, 3), np.uint8)).unsqueeze(0).cuda().half(), STU_PROMPT)
+            print(f"  student ready ({time.time() - t0:.0f} s)", flush=True)
+        g = torch.zeros(1, 1, 1700, 2600, device="cuda")                 # GPU blur kernels
+        cv2.GaussianBlur(np.zeros((1700, 2600), np.float32), (0, 0), 5)
+        torch.cuda.synchronize(); del g
+        print(f"models loaded in {time.time() - t0:.0f} s - every car from now on runs at full speed", flush=True)
+    except Exception as e:
+        print(f"pre-load incomplete ({e!r}) - the first car will load the rest", flush=True)
+
+
 def warmup():
     """11-30: run one made-up car through everything at start-up, so all models are loaded and the GPU is
     warmed before the first real car (the first car otherwise took ~20-50 s)."""
@@ -1181,6 +1210,8 @@ def run_cars(files, bg_file=None, progress=gr.Progress()):
 
 
 if A.team:
+    if not A.no_preload:
+        preload()
     if A.warmup:
         warmup()
     with gr.Blocks(title="AutoBG reflections") as demo:
