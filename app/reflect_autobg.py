@@ -951,10 +951,38 @@ def finish(opacity, length, fade, even, hidden, lift, shadow, origcar, straight,
             r0_, r1_ = min(Hm_, yb_ + 1), min(Hm_, yb_ + 1 + max(3, int(0.5 * th_)))
             d_ = np.minimum(delta[r0_:r1_, c0_:c1_].mean(-1), 0)[fl_[r0_:r1_, c0_:c1_]]
             st_.append(float(-d_.mean()) if d_.size > 10 else 0.0)
-        for (i_, *_), s_ in zip(P["stu_main"], st_):
-            if s_ < 0.6 * max(st_):
-                STATE["stu_weak"].append(i_)
-        print(f"[info] student tyre reflections {', '.join(f'{v:.1f}' for v in st_)} -> drawn: {len(STATE['stu_weak'])}", flush=True)
+        wi_ = int(np.argmin(st_)); gi_ = 1 - wi_
+        if st_[wi_] < 0.6 * st_[gi_]:
+            # 11-30: copy the GOOD tyre's reflection (as the student drew it: same orientation and look), scaled to
+            # the weak tyre's width, under the weak tyre - darken-only, floor only, soft edges
+            _, g0_, g1_, gyb_, gth_ = P["stu_main"][gi_]
+            _, w0_, w1_, wyb_, wth_ = P["stu_main"][wi_]
+            Wm_ = delta.shape[1]
+            gp_ = int(0.1 * (g1_ - g0_)) + 2
+            a0_, a1_ = max(0, g0_ - gp_), min(Wm_, g1_ + gp_)
+            Lg_ = int(1.3 * gth_)
+            patch_ = delta[min(Hm_ - 1, gyb_ - 2):min(Hm_, gyb_ - 2 + Lg_), a0_:a1_]
+            pm_ = fl_[min(Hm_ - 1, gyb_ - 2):min(Hm_, gyb_ - 2 + Lg_), a0_:a1_].astype(np.float32)
+            if patch_.size and (w1_ - w0_) > 3:
+                sc2_ = (w1_ - w0_) / max(1.0, g1_ - g0_)
+                nw_, nh_ = max(2, int(round(patch_.shape[1] * sc2_))), max(2, int(round(patch_.shape[0] * sc2_)))
+                patch_ = cv2.resize(patch_, (nw_, nh_), interpolation=cv2.INTER_LINEAR)
+                pm_ = cv2.resize(pm_, (nw_, nh_), interpolation=cv2.INTER_LINEAR)
+                patch_ = np.minimum(patch_, 0) * pm_[..., None]          # darkening only
+                cx_ = 0.5 * (w0_ + w1_)
+                x0_ = int(round(cx_ - nw_ / 2)); y0_ = wyb_ - 2
+                xs0_, xs1_ = max(0, x0_), min(Wm_, x0_ + nw_)
+                ys0_, ys1_ = max(0, y0_), min(Hm_, y0_ + nh_)
+                if xs1_ > xs0_ and ys1_ > ys0_:
+                    pp_ = patch_[ys0_ - y0_:ys1_ - y0_, xs0_ - x0_:xs1_ - x0_]
+                    fx_ = np.clip(np.minimum(np.arange(nw_), nw_ - 1 - np.arange(nw_)) / max(1.0, 0.12 * nw_), 0, 1)
+                    fy_ = np.clip((nh_ - 1 - np.arange(nh_)) / max(1.0, 0.25 * nh_), 0, 1)
+                    f_ = (fy_[:, None] * fx_[None, :])[ys0_ - y0_:ys1_ - y0_, xs0_ - x0_:xs1_ - x0_]
+                    f_ = (f_ * fl_[ys0_:ys1_, xs0_:xs1_])[..., None]
+                    reg_ = delta[ys0_:ys1_, xs0_:xs1_]
+                    delta[ys0_:ys1_, xs0_:xs1_] = reg_ * (1 - f_) + np.minimum(reg_, pp_) * f_
+                    STATE["stu_weak"].append(P["stu_main"][wi_][0])
+        print(f"[info] student tyre reflections {', '.join(f'{v:.1f}' for v in st_)} -> copied: {len(STATE['stu_weak'])}", flush=True)
     # v2 also re-tones the whole floor (usually a bit lighter). With the fade starting at the car that
     # shift is strongest right next to the car -> a light glow/halo around it. Remove v2's floor-tone
     # change (measured on floor away from the car) so only the car's own reflection is kept.
@@ -1106,10 +1134,6 @@ def finish(opacity, length, fade, even, hidden, lift, shadow, origcar, straight,
     else:
         sl_ = STATE.get("slivers") or []
         full_ = [w_ for w_ in STATE.get("wheels", []) if not any(w_ is x_ for x_ in sl_)]
-        if STATE.get("stu_weak"):
-            # student left a main tyre without reflection: the approved front/back column under it
-            wk_ = [STATE["wheels"][i_] for i_ in STATE["stu_weak"]]
-            res = WH.tyre_column(res, STATE["car_sharp"], wk_, strength=0.236, mirror=False, length=0.7125)
         if full_ and STATE.get("stu_tyres"):
             # 11-30 student: the real tyres (tread + rim) mirrored exactly under themselves, at the 3/4 reflection
             # strength (opacity) and fade length (tlen x wheel height); the student only draws the body
