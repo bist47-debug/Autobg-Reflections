@@ -938,6 +938,8 @@ def copy_tyre_reflection(delta, P):
     nb_ = max(1, int(0.3 * len(lev_)))
     lev0_ = float(np.median(lev_[-nb_:]))
     patch_ = np.minimum(delta[y0g_:y1g_, a0_:a1_] - lev0_, 0) * fl_[y0g_:y1g_, a0_:a1_, None]
+    if P.get("vis_sh") is not None:
+        patch_ = patch_ * P["vis_sh"][y0g_:y1g_, a0_:a1_, None]       # as much as shows through the shadow there
     # rows of the patch that were under the good tyre (no floor there): filled with the first floor row below,
     # so the copy is solid right up to the weak tyre's bottom
     rowok_ = fl_[y0g_:y1g_, a0_:a1_].mean(1) > 0.5
@@ -985,6 +987,13 @@ def finish(opacity, length, fade, even, hidden, lift, shadow, origcar, straight,
     delta = low - P["bg"]
     P["tyre_post"] = None
     if P.get("stu_main"):
+        # what is VISIBLE of the good tyre's reflection: the AutoBG shadow (x1.25) is drawn over it, so only
+        # (1 - shadow alpha) of it shows. The copy goes over the shadow -> it takes exactly that visible part.
+        vis_ = None
+        if STATE.get("sh_hi") is not None:
+            ash_ = np.clip(STATE["sh_hi"][..., 3].astype(np.float32) / 255 * float(globals().get("SH_DARK", 1.25)), 0, 1)
+            vis_ = 1 - cv2.resize(ash_, (delta.shape[1], delta.shape[0]), interpolation=cv2.INTER_AREA)
+        P["vis_sh"] = vis_
         delta = copy_tyre_reflection(delta, P)
     # v2 also re-tones the whole floor (usually a bit lighter). With the fade starting at the car that
     # shift is strongest right next to the car -> a light glow/halo around it. Remove v2's floor-tone
