@@ -274,6 +274,7 @@ ap.add_argument("--team", action="store_true", help="simple page for the team: u
 ap.add_argument("--password", default=None, help="--team: protect the page, login user 'autobg' + this password")
 ap.add_argument("--bright", type=float, default=25.0, help="light cars: how much lighter than the floor their reflection may be (0 = old hard cap)")
 ap.add_argument("--side_ai", action="store_true", help="side shots: v2 AI reflection (like 3/4) instead of the tyre reflection (tried 11-17, not used)")
+ap.add_argument("--cpu_blur", action="store_true", help="keep all blurs on the CPU (default: big blurs run on the GPU)")
 ap.add_argument("--student", default=None, help="distilled one-step student checkpoint (model_XXXX.pkl, plan B) instead of Qwen + v2: ~0.3 s, fits a 16 GB GPU")
 ap.add_argument("--i2i", default="/workspace/img2img-turbo/src", help="--student: img2img-turbo source folder")
 ap.add_argument("--pairs", default=None, help="distillation: folder of car cut-outs (+ _shadow.png) -> teacher input/target pairs, then exit")
@@ -295,6 +296,9 @@ BASE = "Qwen/Qwen-Image-Edit-2511"
 W, H = G.W, G.H
 
 # ---------------------------------------------------------------------------------------------- model
+import gpu_blur
+if not A.cpu_blur and gpu_blur.install("cuda"):
+    print("finishing blurs on the GPU", flush=True)      # 11-30: the full-resolution finishing was ~3 s on the CPU
 STU = None
 if A.student:
     # ---- distilled student (11-27): no Qwen at all
