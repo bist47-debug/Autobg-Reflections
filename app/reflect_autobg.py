@@ -274,7 +274,8 @@ ap.add_argument("--team", action="store_true", help="simple page for the team: u
 ap.add_argument("--password", default=None, help="--team: protect the page, login user 'autobg' + this password")
 ap.add_argument("--bright", type=float, default=25.0, help="light cars: how much lighter than the floor their reflection may be (0 = old hard cap)")
 ap.add_argument("--side_ai", action="store_true", help="side shots: v2 AI reflection (like 3/4) instead of the tyre reflection (tried 11-17, not used)")
-ap.add_argument("--no_warmup", action="store_true", help="skip the start-up warm-up car (it loads every model once so the first real car is not slow)")
+ap.add_argument("--warmup", action="store_true", help="run a made-up car at start-up so the first real car is not slow (off by default)")
+ap.add_argument("--profile", action="store_true", help="print where the time goes inside each step (for speeding it up)")
 ap.add_argument("--cpu_blur", action="store_true", help="keep all blurs on the CPU (default: big blurs run on the GPU)")
 ap.add_argument("--student", default=None, help="distilled one-step student checkpoint (model_XXXX.pkl, plan B) instead of Qwen + v2: ~0.3 s, fits a 16 GB GPU")
 ap.add_argument("--i2i", default="/workspace/img2img-turbo/src", help="--student: img2img-turbo source folder")
@@ -1151,6 +1152,9 @@ def run_cars(files, bg_file=None, progress=gr.Progress()):
         t_car = time.time()
         try:
             bgp = (bg_file if isinstance(bg_file, str) else bg_file.name) if bg_file else None
+            if A.profile:
+                import cProfile, pstats, io
+                _pr = cProfile.Profile(); _pr.enable()
             _, raw_v2, _ = generate(cf, sf, bgp, B["bottom"], B["width"], B["height"], B["steps"], B["seed"],
                      B["fast"], B["light_w"], None, B["do_recut"], B["mode"] == "Auto")
             img = finish(B["opacity"], B["length"], B["fade"], B["even"], B["hidden"], B["lift"], B["shadow"],
@@ -1158,6 +1162,10 @@ def run_cars(files, bg_file=None, progress=gr.Progress()):
                          B["gen_sh"], B["sh_dark"], B["sh_soft"], B["sh_contact"], B["mode"], B["t_str"], B["t_len"],
                          B["t_det"], B["t_shift"], B["t_con"], B["t_gloss"], B["t_gblur"], B["refl_col"], B["fstart"], B["tstyle"], B["tlen"])
             _tick("finish (full resolution)")
+            if A.profile:
+                _pr.disable(); _s = io.StringIO()
+                pstats.Stats(_pr, stream=_s).sort_stats("tottime").print_stats(25)
+                print("\n".join(_s.getvalue().splitlines()[:45]), flush=True)
             op = os.path.join(out_dir, f"{stem}_reflection.jpg")
             Image.fromarray(img).save(op, quality=95)
             raw_v2.save(os.path.join(out_dir, f"{stem}_v2raw.jpg"), quality=90)     # for checking what v2 drew
@@ -1177,7 +1185,7 @@ def run_cars(files, bg_file=None, progress=gr.Progress()):
 
 
 if A.team:
-    if not A.no_warmup:
+    if A.warmup:
         warmup()
     with gr.Blocks(title="AutoBG reflections") as demo:
         gr.Markdown("## AutoBG reflections\nUpload the car cut-outs (PNG) **and** their `_shadow.png` files, then press **Generate**.  "
