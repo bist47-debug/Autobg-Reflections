@@ -274,6 +274,7 @@ ap.add_argument("--team", action="store_true", help="simple page for the team: u
 ap.add_argument("--password", default=None, help="--team: protect the page, login user 'autobg' + this password")
 ap.add_argument("--bright", type=float, default=25.0, help="light cars: how much lighter than the floor their reflection may be (0 = old hard cap)")
 ap.add_argument("--side_ai", action="store_true", help="side shots: v2 AI reflection (like 3/4) instead of the tyre reflection (tried 11-17, not used)")
+ap.add_argument("--no_warmup", action="store_true", help="skip the start-up warm-up car (it loads every model once so the first real car is not slow)")
 ap.add_argument("--cpu_blur", action="store_true", help="keep all blurs on the CPU (default: big blurs run on the GPU)")
 ap.add_argument("--student", default=None, help="distilled one-step student checkpoint (model_XXXX.pkl, plan B) instead of Qwen + v2: ~0.3 s, fits a 16 GB GPU")
 ap.add_argument("--i2i", default="/workspace/img2img-turbo/src", help="--student: img2img-turbo source folder")
@@ -308,6 +309,7 @@ if A.student:
     from pix2pix_turbo import Pix2Pix_Turbo
     import hint as HINT
     STU = Pix2Pix_Turbo(pretrained_path=A.student); STU.set_eval(); STU.half()
+    torch.backends.cudnn.benchmark = True                 # 11-30: fastest conv kernels for the fixed 1024x384 strip
     STU_PROMPT = "realistic floor reflection of the car on a glossy grey showroom floor"
     print("student ready", flush=True)
 if not A.student:
@@ -367,10 +369,16 @@ def align(car, sh):
     return pad
 
 
+_BGC = {}
+
+
 def place(bg_path, car, sh, bottom, width, height):
     """Place the car on the backdrop at the backdrop's FULL resolution. Returns full-res layers;
     the model works on a downscaled copy and only its floor change is scaled back up."""
-    bg = Image.open(bg_path).convert("RGBA")
+    key_ = (bg_path, os.path.getmtime(bg_path) if os.path.exists(bg_path) else 0)
+    if _BGC.get("k") != key_:                           # 11-30: decode the backdrop once, not for every car
+        _BGC.update(k=key_, im=Image.open(bg_path).convert("RGBA"))
+    bg = _BGC["im"].copy()
     BW, BH = bg.size
     if sh is None:
         sh = car
@@ -794,6 +802,38 @@ def generate(car_f, sh_f, bg_f, bottom, width, height, steps, seed, fast, light_
     return cond, out, f"view: {'SIDE -> tyre reflections' if side else ('FRONT/REAR -> v2 reflection + exact tyre reflections' if frontrear else '3-4 -> v2 reflection')} ({len(ws)} tyres); model: {secs:.1f} s ({int(steps)} steps, {'fast' if fast else 'full'}), output {bg_hi.size[0]}x{bg_hi.size[1]}, v2 car re-aligned by {shift}; {cut_info}"
 
 
+
+def warmup():
+    """11-30: run one made-up car through everything at start-up, so all models are loaded and the GPU is
+    warmed before the first real car (the first car otherwise took ~20-50 s)."""
+    import tempfile
+    t0 = time.time()
+    try:
+        d = tempfile.mkdtemp(prefix="autobg_warm_")
+        W_, H_ = 1600, 1000
+        car = np.zeros((H_, W_, 4), np.uint8)
+        cv2.rectangle(car, (300, 380), (1300, 700), (60, 70, 160, 255), -1)
+        cv2.rectangle(car, (480, 250), (1100, 400), (40, 40, 50, 255), -1)
+        for cx in (480, 1120):
+            cv2.circle(car, (cx, 720), 120, (20, 20, 20, 255), -1); cv2.circle(car, (cx, 720), 70, (170, 170, 170, 255), -1)
+        sh = car.copy(); cv2.ellipse(sh, (800, 840), (650, 40), 0, 0, 360, (10, 10, 10, 200), -1); sh[car[..., 3] > 0] = car[car[..., 3] > 0]
+        cf, sf = os.path.join(d, "warm.png"), os.path.join(d, "warm_shadow.png")
+        Image.fromarray(car).save(cf); Image.fromarray(sh).save(sf)
+        B = dict(BATCH)
+        generate(cf, sf, None, B["bottom"], B["width"], B["height"], B["steps"], B["seed"], B["fast"], B["light_w"], None, B["do_recut"], False)
+        if STU is not None:                             # make sure the student itself ran (the made-up car may read as a side shot)
+            import torchvision.transforms.functional as TF
+            with torch.no_grad():
+                STU(TF.to_tensor(np.zeros((HINT.SH, HINT.SW, 3), np.uint8)).unsqueeze(0).cuda().half(), STU_PROMPT)
+        finish(B["opacity"], B["length"], B["fade"], B["even"], B["hidden"], B["lift"], B["shadow"], True, B["straight"],
+               B["detrend"], B["edge_w"], B["tone"], B["shift_px"], B["refl_front"], B["gen_sh"], B["sh_dark"], B["sh_soft"],
+               B["sh_contact"], B["mode"], B["t_str"], B["t_len"], B["t_det"], B["t_shift"], B["t_con"], B["t_gloss"],
+               B["t_gblur"], B["refl_col"], B["fstart"], B["tstyle"], B["tlen"])
+        print(f"warm-up done in {time.time() - t0:.1f} s - cars from now on run at full speed", flush=True)
+    except Exception as e:
+        print(f"warm-up skipped ({e!r}) - the first car will be slower", flush=True)
+
+
 def finish(opacity, length, fade, even, hidden, lift, shadow, origcar, straight, detrend=1.0, edge_w=1.0, tone=0.0, shift_px=0, refl_front=0.0, gen_sh=False, sh_dark=0.55, sh_soft=1.0, sh_contact=0.8, mode="Auto", t_str=0.6, t_len=0.55, t_det=0.1, t_shift=0.0, t_con=0.4, t_gloss=0.5, t_gblur=0.0, refl_col=1.5, fstart=0.0, tstyle=True, tlen=0.6):
     if "P" not in STATE:
         return None
@@ -1137,9 +1177,11 @@ def run_cars(files, bg_file=None, progress=gr.Progress()):
 
 
 if A.team:
+    if not A.no_warmup:
+        warmup()
     with gr.Blocks(title="AutoBG reflections") as demo:
         gr.Markdown("## AutoBG reflections\nUpload the car cut-outs (PNG) **and** their `_shadow.png` files, then press **Generate**.  "
-                    "About 40 seconds per car.")
+                    + ("About 3 seconds per car." if STU is not None else "About 40 seconds per car."))
         up = gr.File(label="Car PNGs + _shadow.png files", file_count="multiple", file_types=[".png"])
         bg_t = gr.File(label=f"Background (optional - empty = standard studio {os.path.basename(A.backdrop)})",
                        file_count="single", file_types=[".png", ".jpg", ".jpeg"])
