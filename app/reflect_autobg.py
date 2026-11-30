@@ -278,6 +278,7 @@ ap.add_argument("--no_preload", action="store_true", help="don't load the models
 ap.add_argument("--warmup", action="store_true", help="run a made-up car at start-up so the first real car is not slow (off by default)")
 ap.add_argument("--profile", action="store_true", help="(no longer used - the [time] lines show every step)")
 ap.add_argument("--cpu_blur", action="store_true", help="keep all blurs on the CPU (default: big blurs run on the GPU)")
+ap.add_argument("--no_recut", action="store_true", help="use the AutoBG cut-out as is (no BiRefNet clean-up of the lower edge)")
 ap.add_argument("--trt", action="store_true", help="tyre model as a TensorRT engine (built once into models/tyres.engine; needs pip install tensorrt)")
 ap.add_argument("--student", default=None, help="distilled one-step student checkpoint (model_XXXX.pkl, plan B) instead of Qwen + v2: ~0.3 s, fits a 16 GB GPU")
 ap.add_argument("--i2i", default="/workspace/img2img-turbo/src", help="--student: img2img-turbo source folder")
@@ -1105,6 +1106,8 @@ BATCH = dict(fast=False, light_w=1.15, steps=20, seed=42, bottom=0.88, width=0.5
              opacity=0.42, length=0.2, fade=1.0, even=0.6, hidden=0.4, lift=0, shadow=True, straight=1.0,
              detrend=0.0, edge_w=0.0, tone=0.1, shift_px=2, refl_front=0.0, gen_sh=False, sh_dark=0.8, sh_soft=1.0, sh_contact=0.9,
              mode="Auto", t_str=0.193, t_len=0.231, t_det=0.5, t_shift=4, t_con=1.0, t_gloss=0.65, t_gblur=0.0, refl_col=1.0, fstart=0.0, tstyle=True, tlen=0.45)
+if A.no_recut:
+    BATCH["do_recut"] = False
 if A.fast:
     BATCH["fast"] = True                                # speed test (11-20)
 if A.steps:
