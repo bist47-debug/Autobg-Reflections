@@ -932,16 +932,20 @@ def copy_tyre_reflection(delta, P):
         side_ = np.concatenate([dm_[r_, max(0, a0_ - sw_):a0_][fl_[r_, max(0, a0_ - sw_):a0_]],
                                 dm_[r_, a1_:min(Wm_, a1_ + sw_)][fl_[r_, a1_:min(Wm_, a1_ + sw_)]]])
         lev_[k_] = float(np.median(side_)) if side_.size else 0.0
-    patch_ = np.minimum(delta[y0g_:y1g_, a0_:a1_] - lev_[:, None, None], 0) * fl_[y0g_:y1g_, a0_:a1_, None]
+    # one floor level (where the reflection has faded out, bottom 30 %): a per-row level near the tyre counted the
+    # dark contact beside it as "floor" and left a light gap between the tyre and the copy
+    nb_ = max(1, int(0.3 * len(lev_)))
+    lev0_ = float(np.median(lev_[-nb_:]))
+    patch_ = np.minimum(delta[y0g_:y1g_, a0_:a1_] - lev0_, 0) * fl_[y0g_:y1g_, a0_:a1_, None]
     sc2_ = (w1_ - w0_) / max(1.0, gw_)
     nw_, nh_ = max(2, int(round(patch_.shape[1] * sc2_))), max(2, int(round(patch_.shape[0] * sc2_)))
     patch_ = cv2.resize(patch_, (nw_, nh_), interpolation=cv2.INTER_LINEAR)
-    x0_ = int(round(0.5 * (w0_ + w1_) - nw_ / 2)); y0_ = wyb_ - 2
+    x0_ = int(round(0.5 * (w0_ + w1_) - nw_ / 2)); y0_ = wyb_ - 4
     xs0_, xs1_ = max(0, x0_), min(Wm_, x0_ + nw_)
     ys0_, ys1_ = max(0, y0_), min(Hm_, y0_ + nh_)
     if xs1_ <= xs0_ or ys1_ <= ys0_:
         return delta
-    fx_ = np.clip(np.minimum(np.arange(nw_), nw_ - 1 - np.arange(nw_)) / max(1.0, 0.15 * nw_), 0, 1)
+    fx_ = np.clip(np.minimum(np.arange(nw_), nw_ - 1 - np.arange(nw_)) / max(1.0, 0.3 * nw_), 0, 1) ** 1.5   # soft sides
     fy_ = np.clip((nh_ - 1 - np.arange(nh_)) / max(1.0, 0.25 * nh_), 0, 1)
     f_ = (fy_[:, None] * fx_[None, :])[ys0_ - y0_:ys1_ - y0_, xs0_ - x0_:xs1_ - x0_] * fl_[ys0_:ys1_, xs0_:xs1_]
     # 11-30: the copy goes ON TOP of the AutoBG shadow (finish): under the front tyre the shadow is darkest and
