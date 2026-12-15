@@ -1,6 +1,6 @@
 # AutoBG Reflections: deployment guide (fast model, options A and B)
 
-**Version:** 2026-12-15, git tag `deploy-2026-12-15`.
+**Version:** 2026-12-15, branch `deploy-2026-12-15` (frozen copy of `main` at release).
 **Repo:** `bist47-debug/Autobg-Reflections`, branch `main`.
 
 This guide covers putting the realistic floor reflection step into the AutoBG pipeline on our RTX 5060 Ti 16 GB servers. Each car takes about 2.6–2.8 s.
@@ -243,6 +243,6 @@ Command-line equivalents are documented in `python app/reflect_autobg.py --help`
 
 ## 10. Versions and rollback
 
-- The deployed code is tag `deploy-2026-12-15`. To roll back, check out the previous tag and restart the services.
+- The deployed code is branch `deploy-2026-12-15` (a frozen copy, never pushed to). Each later release gets its own `deploy-YYYY-MM-DD` branch; to roll back, check out the previous one, re-run `install.sh` (or rebuild the image) and restart the services.
 - For the model, keep `model_9001.pkl` and its `SHA256SUMS`. A retrained student gets a new file name; update `--student` in the unit or compose file.
 - For how the student was made, see `docs/DISTILLATION.md`. For the full-size pipeline and the approved settings, see `docs/REPLICATION.md`.
