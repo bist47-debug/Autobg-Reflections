@@ -10,6 +10,8 @@ training run and locked setting used to get the current results.
 
 **Fast version (distilled student, runs on a 16 GB GPU):** [docs/DISTILLATION.md](docs/DISTILLATION.md).
 
+**Deploying into the AutoBG pipeline (HTTP API, options A and B, one service per GPU):** [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) and the [deploy/](deploy/) folder.
+
 ## Quick start (Vast.ai)
 
 ```bash

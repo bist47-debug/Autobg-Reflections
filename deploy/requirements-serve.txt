@@ -1,0 +1,21 @@
+# AutoBG reflections - production service (student model, options A/B)
+# torch / torchvision come from the CUDA 12.8 index (RTX 50xx / Blackwell needs cu128 builds):
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
+# After the first working install on a server, pin EXACT versions:  bash deploy/freeze_env.sh
+opencv-python-headless
+numpy
+pillow
+gradio            # (only for the team page; the API imports it too, keep it)
+fastapi
+uvicorn
+python-multipart
+peft
+transformers
+accelerate
+timm
+kornia
+einops
+gdown
+ultralytics
+huggingface_hub
+diffusers @ git+https://github.com/huggingface/diffusers

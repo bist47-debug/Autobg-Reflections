@@ -289,6 +289,10 @@ ap.add_argument("--backdrops", default=None, help="--pairs: folder of floor back
 ap.add_argument("--fast", action="store_true", help="speed test: Lightning LoRA, 4 steps, no CFG (~10x faster AI step)")
 ap.add_argument("--steps", type=int, default=None, help="AI steps (default 20; with --fast 4)")
 ap.add_argument("--light_w", type=float, default=None, help="--fast: Lightning strength (default 1.15)")
+ap.add_argument("--option", default="B", choices=["A", "B"], help="reflection look (12-15 deploy): A = student's own 3/4 tyre reflections; B = tyre columns on 3/4 + dark band under front/back")
+ap.add_argument("--serve", action="store_true", help="HTTP API for the pipeline (FastAPI): POST /v1/reflect, GET /health - see docs/DEPLOYMENT.md")
+ap.add_argument("--host", default="0.0.0.0", help="--serve: bind address")
+ap.add_argument("--backdrops_dir", default=None, help="--serve: folder of named backdrops, chosen per request with backdrop_id=<file name without extension>")
 ap.add_argument("--shadow_dark", type=float, default=1.25, help="AutoBG shadow strength x this (1 = original)")
 A = ap.parse_args()
 if A.trt:
@@ -702,6 +706,24 @@ STATE = {}
 FB_BAND = 0.45         # 11-30: front/back - consistent dark band under the car (strength; 0 = off)
 SIDE_COLUMNS = False   # 11-30 test: side shots get the front/back column too (False = 11-17 oval + 5.9 % real tyre)
 STU_COLUMNS = True     # 11-30 test: student 3/4 views get the front/back tyre column (False = locked look)
+
+# 12-15 deploy: the two approved looks (both locked on 11-30). Everything else is identical between them.
+#   A = branch saved-2026-11-30          : 3/4 tyre reflections as the student draws them, no band under front/back
+#   B = branch saved-2026-11-30-columns  : 3/4 = front/back tyre column under each tyre, + dark band under front/back
+OPTIONS = {"A": dict(STU_COLUMNS=False, FB_BAND=0.0),
+           "B": dict(STU_COLUMNS=True, FB_BAND=0.45)}
+
+
+def set_option(opt):
+    """switch the reflection look for the NEXT car (A or B). Not thread-safe: one car at a time per process."""
+    opt = str(opt or "B").upper()
+    if opt not in OPTIONS:
+        raise ValueError(f"option must be A or B, got {opt!r}")
+    globals().update(OPTIONS[opt])
+    return opt
+
+
+set_option(A.option)
 
 _T = [0.0]
 def _tick(label):
@@ -1308,6 +1330,126 @@ def run_cars(files, bg_file=None, progress=gr.Progress()):
             z.write(op, os.path.basename(op))
     msg = f"{len(done)} of {len(cars)} cars done, {sum(1 for c in cars if key(c)[0] in shadows)} with AutoBG shadow." + ("\n" + "\n".join(notes) if notes else "")
     return gallery, zp, msg
+
+
+def process_one(car_f, sh_f=None, bg_f=None, option=None):
+    """12-15 deploy: one car -> finished RGB image (numpy uint8, backdrop size) + info. Same steps and locked
+    settings as the team page (run_cars). car_f / sh_f / bg_f are file paths; sh_f and bg_f may be None
+    (no AutoBG shadow / default backdrop)."""
+    if option is not None:
+        set_option(option)
+    B = dict(BATCH)
+    t0 = time.time()
+    generate(car_f, sh_f, bg_f, B["bottom"], B["width"], B["height"], B["steps"], B["seed"],
+             B["fast"], B["light_w"], None, B["do_recut"], B["mode"] == "Auto")
+    img = finish(B["opacity"], B["length"], B["fade"], B["even"], B["hidden"], B["lift"], B["shadow"],
+                 True, B["straight"], B["detrend"], B["edge_w"], B["tone"], B["shift_px"], B["refl_front"],
+                 B["gen_sh"], B["sh_dark"], B["sh_soft"], B["sh_contact"], B["mode"], B["t_str"], B["t_len"],
+                 B["t_det"], B["t_shift"], B["t_con"], B["t_gloss"], B["t_gblur"], B["refl_col"], B["fstart"], B["tstyle"], B["tlen"])
+    view = "side" if STATE.get("side") else ("front_back" if STATE.get("frontrear") else "three_quarter")
+    return img, dict(view=view, tyres=len(STATE.get("wheels") or []), shadow=sh_f is not None,
+                     option="B" if FB_BAND > 0 else "A", ms=int(1000 * (time.time() - t0)))
+
+
+if A.serve:
+    # ------------------------------------------------------------------ 12-15: HTTP API for the AutoBG pipeline
+    import io, tempfile, threading, shutil
+    from fastapi import FastAPI, UploadFile, File, Form, Header, HTTPException
+    from fastapi.responses import Response, JSONResponse
+    import uvicorn
+    if STU is None:
+        raise SystemExit("--serve needs --student <model_9001.pkl> (the big Qwen model is far too slow for the pipeline)")
+    if WH._yolo() is None:
+        raise SystemExit("models/tyres.pt missing (or AUTOBG_TYRES wrong) - the service must use the trained tyre model")
+    if not A.no_preload:
+        preload()
+    API_KEY = os.environ.get("AUTOBG_API_KEY") or None
+    WAIT_S = float(os.environ.get("AUTOBG_QUEUE_TIMEOUT", "120"))
+    MAX_MB = float(os.environ.get("AUTOBG_MAX_UPLOAD_MB", "40"))
+    GPU_LOCK = threading.Lock()               # one car at a time on this GPU (models + option switch are shared)
+    STATS = dict(done=0, failed=0, started=time.time())
+    app = FastAPI(title="AutoBG reflections", version="2026-12-15")
+
+    def _auth(key):
+        if API_KEY and key != API_KEY:
+            raise HTTPException(401, "missing or wrong X-API-Key")
+
+    def _save(up, d, name):
+        data = up.file.read()
+        if len(data) > MAX_MB * 1e6:
+            raise HTTPException(413, f"{name} larger than {MAX_MB:.0f} MB")
+        p_ = os.path.join(d, name + ".png")
+        try:
+            Image.open(io.BytesIO(data)).verify()
+        except Exception:
+            raise HTTPException(422, f"{name} is not an image")
+        open(p_, "wb").write(data)
+        return p_
+
+    @app.get("/health")
+    def health():
+        return dict(status="ok", default_option=A.option, options=sorted(OPTIONS), student=os.path.basename(A.student),
+                    gpu=torch.cuda.get_device_name(0) if torch.cuda.is_available() else None,
+                    busy=GPU_LOCK.locked(), done=STATS["done"], failed=STATS["failed"],
+                    uptime_s=int(time.time() - STATS["started"]))
+
+    @app.post("/v1/reflect")
+    def reflect(car: UploadFile = File(...), shadow: UploadFile = File(None), backdrop: UploadFile = File(None),
+                option: str = Form(None), backdrop_id: str = Form(None), format: str = Form("jpg"),
+                quality: int = Form(95), x_api_key: str = Header(None)):
+        _auth(x_api_key)
+        opt = (option or A.option).upper()
+        if opt not in OPTIONS:
+            raise HTTPException(422, "option must be A or B")
+        fmt = (format or "jpg").lower()
+        if fmt not in ("jpg", "jpeg", "png"):
+            raise HTTPException(422, "format must be jpg or png")
+        d = tempfile.mkdtemp(prefix="autobg_api_")
+        try:
+            car_f = _save(car, d, "car")
+            if Image.open(car_f).mode not in ("RGBA", "LA", "P"):
+                raise HTTPException(422, "car must be a transparent PNG cut-out (RGBA)")
+            sh_f = _save(shadow, d, "shadow") if shadow is not None else None
+            bg_f = _save(backdrop, d, "backdrop") if backdrop is not None else None
+            if bg_f is None and backdrop_id:
+                if not A.backdrops_dir or not re.fullmatch(r"[A-Za-z0-9_\-]+", backdrop_id):
+                    raise HTTPException(422, "unknown backdrop_id")
+                bg_f = next((os.path.join(A.backdrops_dir, backdrop_id + e) for e in (".png", ".jpg", ".jpeg")
+                             if os.path.exists(os.path.join(A.backdrops_dir, backdrop_id + e))), None)
+                if bg_f is None:
+                    raise HTTPException(422, f"backdrop_id {backdrop_id!r} not found")
+            if not GPU_LOCK.acquire(timeout=WAIT_S):
+                raise HTTPException(503, "busy - try again (queue wait > AUTOBG_QUEUE_TIMEOUT)")
+            try:
+                img, info = process_one(car_f, sh_f, bg_f, opt)
+            except HTTPException:
+                raise
+            except Exception as e:
+                STATS["failed"] += 1
+                import traceback
+                print(f"[api] FAILED: {e!r}\n{traceback.format_exc()[-800:]}", flush=True)
+                raise HTTPException(500, f"processing failed: {e}")
+            finally:
+                GPU_LOCK.release()
+            STATS["done"] += 1
+            buf = io.BytesIO()
+            if fmt == "png":
+                Image.fromarray(img).save(buf, "PNG")
+                mt = "image/png"
+            else:
+                Image.fromarray(img).save(buf, "JPEG", quality=max(50, min(100, int(quality))))
+                mt = "image/jpeg"
+            print(f"[api] {info['option']} {info['view']} tyres={info['tyres']} shadow={info['shadow']} {info['ms']} ms", flush=True)
+            return Response(buf.getvalue(), media_type=mt, headers={
+                "X-AutoBG-Option": info["option"], "X-AutoBG-View": info["view"],
+                "X-AutoBG-Tyres": str(info["tyres"]), "X-AutoBG-Shadow": str(info["shadow"]).lower(),
+                "X-Process-Ms": str(info["ms"])})
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+    print(f"AutoBG reflections API on http://{A.host}:{A.port}  (default option {A.option})", flush=True)
+    uvicorn.run(app, host=A.host, port=A.port, log_level="warning")
+    raise SystemExit(0)
 
 
 if A.team:

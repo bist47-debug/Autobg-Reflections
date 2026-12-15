@@ -1,0 +1,11 @@
+.git
+legacy
+training
+vast
+**/__pycache__
+app/models
+app/results
+*.zip
+*.pt
+*.pkl
+*.safetensors

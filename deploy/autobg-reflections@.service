@@ -1,0 +1,37 @@
+# One AutoBG reflections API per GPU.  Instance name = GPU index:
+#   systemctl enable --now autobg-reflections@0     -> GPU 0, port 8100
+#   systemctl enable --now autobg-reflections@1     -> GPU 1, port 8101
+# Settings: /etc/default/autobg-reflections (optional), e.g.
+#   AUTOBG_OPTION=B
+#   AUTOBG_API_KEY=change-me
+[Unit]
+Description=AutoBG reflections API (GPU %i)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=autobg
+Environment=ROOT=/opt/autobg-reflections
+Environment=HF_HOME=/opt/autobg-reflections/hf-cache
+Environment=HF_HUB_OFFLINE=1
+Environment=YOLO_OFFLINE=1
+Environment=AUTOBG_THREADS=8
+Environment=AUTOBG_TYRES=/opt/autobg-reflections/models/tyres.pt
+Environment=AUTOBG_OPTION=B
+Environment=CUDA_VISIBLE_DEVICES=%i
+EnvironmentFile=-/etc/default/autobg-reflections
+WorkingDirectory=/opt/autobg-reflections/src/app
+ExecStart=/bin/bash -c 'exec /opt/autobg-reflections/venv/bin/python reflect_autobg.py --serve --port $$((8100 + %i)) \
+  --option ${AUTOBG_OPTION} \
+  --student /opt/autobg-reflections/models/model_9001.pkl \
+  --i2i /opt/autobg-reflections/img2img-turbo/src \
+  --backdrop /opt/autobg-reflections/models/floor_satin_light.png \
+  --backdrops_dir /opt/autobg-reflections/backdrops'
+Restart=always
+RestartSec=5
+# model loading takes ~30-90 s before /health answers
+TimeoutStartSec=300
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

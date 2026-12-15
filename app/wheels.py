@@ -33,7 +33,7 @@ def _yolo():
     """your own trained tyre finder (train_tyres.py -> models/tyres.pt); None until it exists"""
     if "yolo" not in _M:
         import os
-        p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "models", "tyres.pt")
+        p = os.environ.get("AUTOBG_TYRES") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "models", "tyres.pt")
         if os.path.exists(p):
             from ultralytics import YOLO
             _M["yolo"] = YOLO(p)

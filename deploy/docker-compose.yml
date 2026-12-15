@@ -1,0 +1,25 @@
+# One service per GPU. 2-GPU server shown; delete / copy blocks to match the GPU count.
+#   docker compose -f deploy/docker-compose.yml up -d --build
+# First run needs internet once to fill ./hf-cache (or run deploy/fetch_models.sh on the host first
+# with HF_HOME=$PWD/hf-cache), afterwards set HF_HUB_OFFLINE=1.
+x-refl: &refl
+  build: { context: .., dockerfile: deploy/Dockerfile }
+  image: autobg-reflections:2026-12-15
+  restart: always
+  environment:
+    AUTOBG_OPTION: "B"              # default look if a request doesn't say; requests can still ask for A or B
+    AUTOBG_API_KEY: "${AUTOBG_API_KEY:-}"
+    HF_HUB_OFFLINE: "${HF_HUB_OFFLINE:-0}"
+  volumes:
+    - /opt/autobg-reflections/models:/models:ro
+    - /opt/autobg-reflections/backdrops:/backdrops:ro
+    - /opt/autobg-reflections/hf-cache:/hf-cache
+services:
+  refl-gpu0:
+    <<: *refl
+    ports: ["8100:8100"]
+    deploy: { resources: { reservations: { devices: [ { driver: nvidia, device_ids: ["0"], capabilities: [gpu] } ] } } }
+  refl-gpu1:
+    <<: *refl
+    ports: ["8101:8100"]
+    deploy: { resources: { reservations: { devices: [ { driver: nvidia, device_ids: ["1"], capabilities: [gpu] } ] } } }
